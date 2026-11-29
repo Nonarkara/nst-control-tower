@@ -59,6 +59,15 @@ for (const width of [1440, 1024, 390]) {
     await ensureSectionOpen(page, "CCTV");
     await page.getByRole("region", { name: "CCTV cameras" }).getByRole("button", { name: /Canal camera test/ }).click();
     const dialog = page.getByRole("dialog", { name: "Canal camera test" });
+    const source = dialog.getByRole("region", { name: "Municipal camera source" });
+    await expect(dialog.locator("iframe")).toHaveCount(0);
+    await expect(source.getByRole("link", { name: "Open SD live ↗" })).toHaveAttribute("href", "https://nstcctv.nakhoncity.org/cam/WLTEST_sub/");
+    await expect(source.getByRole("link", { name: "Open SD live ↗" })).toHaveAttribute("target", "_blank");
+    await expect(source.getByRole("status")).toContainText("No captured still");
+    if (process.env.NST_DESK_ARTIFACT_DIR) {
+      mkdirSync(process.env.NST_DESK_ARTIFACT_DIR, { recursive: true });
+      await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-source-empty-${width}.png`) });
+    }
     await dialog.getByRole("button", { name: "Compare water images · CV" }).click();
     await expect(dialog.locator("iframe")).toHaveCount(0);
     const watch = dialog.getByRole("region", { name: "ตรวจภาพน้ำจากกล้อง" });
@@ -133,7 +142,17 @@ for (const width of [1440, 1024, 390]) {
       await expect(cell).toHaveAccessibleName(/STALE/);
       await expect(cell).not.toHaveClass(/is-live/);
       if (process.env.NST_DESK_ARTIFACT_DIR) await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-wall-stale-${width}.png`) });
+      await cell.press("Enter");
     }
+    if (width <= 1100) {
+      await ensureSectionOpen(page, "CCTV");
+      await page.getByRole("region", { name: "CCTV cameras" }).getByRole("button", { name: /Canal camera test/ }).click();
+    }
+    await expect(source.getByRole("status")).toContainText("STALE received still");
+    await expect(source.locator("figcaption")).toContainText(receivedClock!);
+    await expect(source.locator("figcaption")).toContainText("Camera observation time unavailable");
+    await expect(dialog.locator("iframe")).toHaveCount(0);
+    if (process.env.NST_DESK_ARTIFACT_DIR) await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-source-stale-${width}.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (process.env.BUILDING_SCREENSHOTS) {
       const dir = resolve("../../var/hero-temple-2026-10-21"); mkdirSync(dir, { recursive: true });

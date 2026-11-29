@@ -3,8 +3,8 @@
  * directory.
  *
  * Stream strategy, by what the camera actually publishes:
- *   embedUrl  → <iframe> of the upstream player page (NST municipal MediaMTX
- *               WebRTC reader; SD by default, HD on request)
+ *   municipal → cached still + direct official SD/HD player links (no framing)
+ *   embedUrl  → <iframe> for other upstream players that support embedding
  *   hlsUrl    → native <video> (Longdo)
  *   imageUrl  → JPEG snapshot refreshed every 5 s
  *   none      → a plain "no stream" message
@@ -14,6 +14,7 @@
  * button with a visible text label.
  */
 
+import { MunicipalCameraSource } from "./MunicipalCameraSource";
 import { CameraWaterWatch, type CameraWaterSignal } from "./CameraWaterWatch";
 import { useEffect, useId, useState } from "react";
 import type { CvDetectionEvent } from "@nst/shared";
@@ -92,6 +93,7 @@ export function CctvStreamModal({ camera, onClose, open = true, closeStopsWatch 
   const category = CCTV_CATEGORY_LABEL[camera.category ?? "other"];
   const embedSrc = hd && camera.embedHdUrl ? camera.embedHdUrl : camera.embedUrl;
   const canHls = !camera.embedUrl && !!camera.hlsUrl && !videoError;
+  const municipalPlayer = !!camera.embedUrl && (camera.vendor === "nst-municipality" || camera.embedUrl.startsWith("https://nstcctv.nakhoncity.org/"));
 
   return (
     <div className="cctv-modal-overlay" style={open ? undefined : { display: "none" }} onClick={onClose}>
@@ -127,9 +129,9 @@ export function CctvStreamModal({ camera, onClose, open = true, closeStopsWatch 
         )}
 
         {camera.category === "water" && <div className="cctv-modal-controls">
-          <button type="button" className="btn" aria-pressed={waterWatch} onClick={() => { if (waterWatch) onSignal?.(null); setWaterWatch(!waterWatch); }}>{waterWatch ? "Return to live player" : "Compare water images · CV"}</button>
+          <button type="button" className="btn" aria-pressed={waterWatch} onClick={() => { if (waterWatch) onSignal?.(null); setWaterWatch(!waterWatch); }}>{waterWatch ? municipalPlayer ? "Return to camera sources" : "Return to live player" : "Compare water images · CV"}</button>
         </div>}
-        {waterWatch ? <CameraWaterWatch key={camera.id} cameras={[camera]} compact onSignal={onSignal} onShowOnMap={onShowOnMap} /> : open && <div className="cctv-modal-stream">
+        {waterWatch ? <CameraWaterWatch key={camera.id} cameras={[camera]} compact onSignal={onSignal} onShowOnMap={onShowOnMap} /> : open && municipalPlayer ? <MunicipalCameraSource key={camera.id} camera={camera} /> : open && <div className="cctv-modal-stream">
           {camera.embedUrl ? (
             <iframe
               key={embedSrc}
@@ -162,7 +164,7 @@ export function CctvStreamModal({ camera, onClose, open = true, closeStopsWatch 
         </div>}
 
         <div className="cctv-modal-controls">
-          {camera.embedHdUrl && (
+          {camera.embedHdUrl && !municipalPlayer && (
             <div className="segmented" role="group" aria-label="Stream quality">
               <button type="button" className="segmented__btn" aria-pressed={!hd} onClick={() => setHd(false)}>
                 SD
@@ -172,7 +174,7 @@ export function CctvStreamModal({ camera, onClose, open = true, closeStopsWatch 
               </button>
             </div>
           )}
-          {embedSrc && (
+          {embedSrc && !municipalPlayer && (
             <a className="link" href={embedSrc} target="_blank" rel="noreferrer">
               Open player in new tab ↗
             </a>
