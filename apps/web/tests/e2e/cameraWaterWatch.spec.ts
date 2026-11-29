@@ -83,6 +83,13 @@ for (const width of [1440, 1024, 390]) {
     await expect(marker).toBeFocused();
     await expect(marker).toContainText("CV reference set");
     await expect(marker).toContainText("Received 20:00 ICT");
+    if (process.env.NST_DESK_ARTIFACT_DIR) {
+      await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-map-before-bounds-${width}.png`) });
+      writeFileSync(resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-map-bounds-${width}.json`), JSON.stringify({
+        marker: await marker.boundingBox(), map: await page.locator(".map-host").boundingBox(),
+        commanded: await page.evaluate(() => (window as unknown as { __mapCam?: unknown }).__mapCam),
+      }, null, 2));
+    }
     await expect.poll(async () => {
       const box = await marker.boundingBox();
       const map = await page.locator(".map-host").boundingBox();

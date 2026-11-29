@@ -87,6 +87,15 @@ jobs:
         env:
           VITE_E2E: "1"
 
+      # Fail fast on the active flood-camera workflow before the longer suite.
+      # The full suite still runs afterward; this cannot weaken the release gate.
+      - name: Verify camera watch workflow
+        run: pnpm --filter @nst/web exec playwright test cameraWaterWatch.spec.ts
+        env:
+          CI: "1"
+          PLAYWRIGHT_PREVIEW: "1"
+          NST_DESK_ARTIFACT_DIR: ${{ runner.temp }}/mayor-desk-layout
+
       - name: Run E2E smoke tests
         run: pnpm --filter @nst/web test:e2e
         env:
@@ -108,5 +117,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: playwright-report
-          path: apps/web/playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
           retention-days: 7
