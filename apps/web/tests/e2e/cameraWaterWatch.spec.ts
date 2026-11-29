@@ -92,6 +92,7 @@ for (const width of [1440, 1024, 390]) {
     if (process.env.NST_DESK_ARTIFACT_DIR) {
       await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-map-${width}.png`) });
     }
+    await marker.click({ trial: true });
     await marker.press("Enter");
     await expect(dialog).toBeVisible();
     await expect(watch.getByRole("status")).toContainText("บันทึกภาพอ้างอิงแล้ว");
