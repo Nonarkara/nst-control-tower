@@ -43,7 +43,7 @@ for (const width of [1440, 1024, 390]) {
       }
       Object.defineProperty(window, "RTCPeerConnection", { value: FixturePeer });
     });
-    await page.clock.setFixedTime(new Date("2026-10-21T20:00:00+07:00"));
+    await page.clock.install({ time: new Date("2026-10-21T20:00:00+07:00") });
     await page.route("**/api/cctv?**", r => r.fulfill({ json: { features: [{ id: "wl-fixture", sourceId: "WLTEST", name: "Canal camera test", lat: 8.411, lng: 99.966, category: "water", status: "online", embedUrl: "https://nstcctv.nakhoncity.org/cam/WLTEST_sub/" }], meta: { source: "fixture", fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "live" } } }));
     // Exercise the deployed CSP with the approved origin, while intercepting every fixture request.
     let captured = false;
@@ -76,18 +76,23 @@ for (const width of [1440, 1024, 390]) {
       const geometry = await watch.evaluate(el => ({ watch: el.getBoundingClientRect().toJSON(), actions: el.querySelector(".flood-watch-actions")?.getBoundingClientRect().toJSON(), viewport: { width: innerWidth, height: innerHeight } }));
       writeFileSync(resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-${width}.json`), JSON.stringify(geometry, null, 2));
     }
+    const receiptCaption = await watch.locator("figcaption").first().textContent();
+    const receivedClock = receiptCaption?.match(/(\d{2}:\d{2}):\d{2}/)?.[1];
+    expect(receivedClock).toBeTruthy();
     await showOnMap.click();
     await expect(dialog).toBeHidden();
-    const marker = page.getByRole("button", { name: /Canal camera test: CV reference set.*20:00 ICT/ });
+    const marker = page.getByRole("button", { name: new RegExp(`Canal camera test: CV reference set.*${receivedClock} ICT`) });
     await expect(marker).toBeVisible();
     await expect(marker).toBeFocused();
     await expect(marker).toContainText("CV reference set");
-    await expect(marker).toContainText("Received 20:00 ICT");
+    await expect(marker).toContainText(`Received ${receivedClock} ICT`);
     if (process.env.NST_DESK_ARTIFACT_DIR) {
       await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-map-before-bounds-${width}.png`) });
       writeFileSync(resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-map-bounds-${width}.json`), JSON.stringify({
         marker: await marker.boundingBox(), map: await page.locator(".map-host").boundingBox(),
         commanded: await page.evaluate(() => (window as unknown as { __mapCam?: unknown }).__mapCam),
+        reducedMotion: await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches),
+        scrollY: await page.evaluate(() => window.scrollY),
       }, null, 2));
     }
     await expect.poll(async () => {
@@ -99,18 +104,21 @@ for (const width of [1440, 1024, 390]) {
     if (process.env.NST_DESK_ARTIFACT_DIR) {
       await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-map-${width}.png`) });
     }
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
     await marker.click({ trial: true });
     await marker.press("Enter");
     await expect(dialog).toBeVisible();
     await expect(watch.getByRole("status")).toContainText("บันทึกภาพอ้างอิงแล้ว");
-    await page.clock.setFixedTime(new Date("2026-10-21T20:01:45+07:00"));
+    // Move wall time beyond freshness without freezing graphics or renewing
+    // the original receipt clock. Timer scheduling continues normally.
+    await page.clock.setSystemTime(new Date(await page.evaluate(() => Date.now()) + 120_000));
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(watch.getByRole("status")).toContainText("ภาพเก่า");
     await watch.getByRole("button", { name: "หยุดรับภาพ" }).focus();
     if (process.env.NST_DESK_ARTIFACT_DIR) await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-stale-focus-${width}.png`) });
     if (width <= 1100) {
       await showOnMap.click();
-      const staleMarker = page.getByRole("button", { name: /CV frame stale · received 20:00 ICT/ });
+      const staleMarker = page.getByRole("button", { name: new RegExp(`CV frame stale · received ${receivedClock} ICT`) });
       await expect(staleMarker).toBeVisible();
       await page.getByRole("tab", { name: /^LAYERS/ }).click();
       await expect(page.locator("#map-camera-water-watch")).toHaveCount(0);

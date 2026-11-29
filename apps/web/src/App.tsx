@@ -612,6 +612,13 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   const [selectedCctv, setCameraDialog] = useState<CctvCamera | null>(null);
   const [mapWatchCamera, setMapWatchCamera] = useState<CctvCamera | null>(null);
   const [cameraWaterSignal, setCameraWaterSignal] = useState<CameraWaterSignal | null>(null);
+  const cameraWatchFocusPending = useRef(false);
+  const attachCameraWatchMarker = useCallback((node: HTMLButtonElement | null) => {
+    if (node && cameraWatchFocusPending.current) {
+      node.focus({ preventScroll: true });
+      cameraWatchFocusPending.current = false;
+    }
+  }, []);
   const mapWatchId = mapWatchCamera?.id;
   const setSelectedCctv = useCallback((camera: CctvCamera | null) => {
     if (!camera || camera.id !== mapWatchId) {
@@ -649,6 +656,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
 
   const showCameraWatchOnMap = () => {
     if (!selectedCctv) return;
+    cameraWatchFocusPending.current = true;
     setMapWatchCamera(selectedCctv);
     setCameraDialog(null);
     setCctvCommandOpen(false);
@@ -2309,7 +2317,11 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   }, [mapWatchId, mapWatchVisible]);
   useEffect(() => {
     if (mapWatchId && mapWatchVisible && !selectedCctv) {
-      document.getElementById("map-camera-water-watch")?.focus();
+      const marker = document.getElementById("map-camera-water-watch");
+      if (marker) {
+        marker.focus({ preventScroll: true });
+        cameraWatchFocusPending.current = false;
+      }
     }
   }, [mapWatchId, mapWatchVisible, selectedCctv]);
   const closeCameraDialog = () => {
@@ -3063,15 +3075,18 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             {(({ viewport }: { viewport: Viewport }) => {
               if (!showMapWatch || !watchedCamera) return null;
               const [x, y] = viewport.project([watchedCamera.lng, watchedCamera.lat]);
-              return <div className="camera-water-anchor" style={{ left: x, top: y - 6 }}>
-                <button type="button" id="map-camera-water-watch" className="camera-water-marker" autoFocus
+              // Off-map geography must not leave an invisible keyboard target.
+              // Management remains available in the fixed CV control.
+              if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > viewport.width || y <= 6 || y > viewport.height) return null;
+              return <div className="camera-water-overlay"><div className="camera-water-anchor" style={{ left: x, top: y - 6 }}>
+                <button type="button" id="map-camera-water-watch" className="camera-water-marker" ref={attachCameraWatchMarker}
                   aria-label={`${watchedCamera.name}: ${signalText}. Manage camera watch`}
                   onClick={event => { event.stopPropagation(); setSelectedCctv(watchedCamera); }}>
                   <strong>{watchedCamera.name}</strong>
                   <span>{cameraSignalText}</span>
                   {signalClock && <small>Received {signalClock} ICT · เวลาได้รับภาพ</small>}
                 </button>
-              </div>;
+              </div></div>;
             }) as unknown as ReactNode}
           </DeckGL>
           <BuildingSearch
