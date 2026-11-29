@@ -117,3 +117,20 @@ for (const width of [1440, 1024, 390]) {
     }
   });
 }
+
+test("changing the flood-watch camera starts an independent stopped session", async ({ page }) => {
+  await page.route("**/api/cctv**", route => route.fulfill({ json: {
+    features: ["A", "B"].map(id => ({ id, sourceId: id, name: `Canal ${id}`, lat: 8.411, lng: 99.966,
+      category: "water", status: "online", embedUrl: `https://nstcctv.nakhoncity.org/cam/${id}_sub/` })),
+    meta: { source: "fixture", fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "live" },
+  } }));
+  await page.route("https://nstcctv.nakhoncity.org/**", route => route.abort());
+  await page.goto("/flood-ops", { waitUntil: "domcontentloaded" });
+  const watch = page.getByRole("region", { name: "ตรวจภาพน้ำจากกล้อง" });
+  await watch.getByRole("button", { name: "เปิดรับภาพและ CV เฉพาะกล้องนี้" }).click();
+  await expect(watch.getByRole("button", { name: "หยุดรับภาพ" })).toBeEnabled();
+  await watch.getByRole("combobox").selectOption("B");
+  await expect(watch.getByRole("button", { name: "เปิดรับภาพและ CV เฉพาะกล้องนี้" })).toBeEnabled();
+  await expect(watch.getByRole("status")).toContainText("หยุดตรวจภาพ");
+  await expect(watch.getByAltText("ภาพอ้างอิงที่เจ้าหน้าที่เลือก")).toHaveCount(0);
+});
