@@ -12,7 +12,7 @@ Task: an operator must identify the camera, judge whether its received image is 
 - The 60-second municipal status check was nested inside the 10-minute inventory cache. Independent versioned caches now preserve inventory clocks and reject expired status snapshots; unavailable status becomes unknown.
 - Invalid boundary marks/non-finite comparison inputs now produce unknown, rather than a usable comparison.
 
-- Render review found a long close label adding48px to the phone header, and a generic CV control without its geographically anchored signal visible. Compact close wording preserves its accessible name; the camera annotation moves to MapLibre's geographic DOM layer, displaying camera identity, comparison state and receipt time, with a separate persistent management shortcut. Current renders must confirm this repair.
+- Render review found a long close label adding48px to the phone header, and a generic CV control without its geographically anchored signal visible. Compact close wording preserves its accessible name; the camera annotation moves to DeckGL's projected geographic HTML overlay (MapLibre children are forced beneath the map canvas by the installed renderer), displaying camera identity, comparison state and receipt time, with a separate persistent management shortcut. Current renders must confirm this repair.
 
 ## Data and unmet needs
 
@@ -21,6 +21,10 @@ Bounded inspection found operational audit screenshots/provider payloads, scalar
 The current watch compares an operator-marked image edge within one open browser tab. It does not identify water reliably under all lighting/PTZ/reflection conditions, run shared continuous monitoring, measure metres, establish safety or issue official warnings. WL005 remains a calibration candidate, not a calibrated instrument. Next evidence needed: authorized retention specification; per-camera datum and reference elevations; paired day/night frames and readings; independent validation across glare, rain, darkness, occlusion and camera movement. Do not train on unlabeled operational screenshots or substitute new receipt clocks for source clocks.
 
 - CI itself had drifted: ubuntu-latest selected26.04, unsupported by the pinned Playwright1.60.0 installer. The browser job now pins Ubuntu24.04; test coverage and deployment gates remain intact. Evidence: run46273797966 browser-install failure.
+
+## Dependency hygiene
+
+The initial pinned production graph reported2low/6moderate advisories, none high/critical. Default Hono wildcard routing is used; the Node entry uses serve, without serveStatic or the adapter WebSocket helper. Updated Hono4.13.23 and Node adapter2.1.11 retain the supported public API/Node>=20 contract, and a scoped FastXML5 override fixes the transitive5.x parser at5.12.0. The candidate lockfile audit reports zero known production advisories at audit time. A real loopback transport test covers the production app health response, denied camera ingestion and authorized malformed-JSON rejection. This is dependency-advisory evidence, not a security certification.
 
 ## Verification and release gates
 

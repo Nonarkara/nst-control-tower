@@ -1,10 +1,10 @@
 import { validGeoAsset } from "./lib/geoAsset";
 import { isCurrentObservation } from "@nst/shared";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
 import DeckGL from "@deck.gl/react";
-import type { Layer, ControllerProps } from "@deck.gl/core";
+import type { Layer, ControllerProps, Viewport } from "@deck.gl/core";
 import { FlyToInterpolator, LinearInterpolator, AmbientLight, DirectionalLight, LightingEffect } from "@deck.gl/core";
-import { Map as MapLibreMap, Marker } from "react-map-gl/maplibre";
+import { Map as MapLibreMap } from "react-map-gl/maplibre";
 import * as maplibregl from "maplibre-gl";
 import mapLibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { hasGoogleKey } from "./lib/googleKey";
@@ -3057,16 +3057,22 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
                   here in the MapLibre style spec (they render reliably as static
                   style sources, unlike dynamically-added <Source> overlays). */}
 
-              {showMapWatch && watchedCamera && <Marker longitude={watchedCamera.lng} latitude={watchedCamera.lat} anchor="bottom">
-                <button type="button" id="map-camera-water-watch" className="camera-water-marker"
+            </MapLibreMap>
+            {/* DeckGL supports render callbacks beside the map. Its child array
+                typing is narrower than the supported callback-array runtime. */}
+            {(({ viewport }: { viewport: Viewport }) => {
+              if (!showMapWatch || !watchedCamera) return null;
+              const [x, y] = viewport.project([watchedCamera.lng, watchedCamera.lat]);
+              return <div className="camera-water-anchor" style={{ left: x, top: y - 6 }}>
+                <button type="button" id="map-camera-water-watch" className="camera-water-marker" autoFocus
                   aria-label={`${watchedCamera.name}: ${signalText}. Manage camera watch`}
                   onClick={event => { event.stopPropagation(); setSelectedCctv(watchedCamera); }}>
                   <strong>{watchedCamera.name}</strong>
                   <span>{cameraSignalText}</span>
                   {signalClock && <small>Received {signalClock} ICT · เวลาได้รับภาพ</small>}
                 </button>
-              </Marker>}
-            </MapLibreMap>
+              </div>;
+            }) as unknown as ReactNode}
           </DeckGL>
           <BuildingSearch
             buildings={cityBuildings}
