@@ -3084,7 +3084,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
                   onClick={event => { event.stopPropagation(); setSelectedCctv(watchedCamera); }}>
                   <strong>{watchedCamera.name}</strong>
                   <span>{cameraSignalText}</span>
-                  {signalClock && <small>Received {signalClock} ICT · เวลาได้รับภาพ</small>}
+                  {signalClock && <small>Received {signalClock} ICT · รับภาพ</small>}
                 </button>
               </div></div>;
             }) as unknown as ReactNode}

@@ -118,7 +118,7 @@ export function CctvStreamModal({ camera, onClose, open = true, closeStopsWatch 
             </p>
           </div>
           <button type="button" className="btn" aria-label={closeStopsWatch ? "Stop watch and close" : "Close"} onClick={onClose}>
-            {closeStopsWatch ? "Stop & close" : "Close"} <kbd>Esc</kbd>
+            {closeStopsWatch ? "Stop ×" : "Close"} <kbd>Esc</kbd>
           </button>
         </header>
 

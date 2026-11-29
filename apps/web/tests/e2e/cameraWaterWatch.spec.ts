@@ -79,6 +79,7 @@ for (const width of [1440, 1024, 390]) {
     await watch.getByRole("button", { name: "เปิดรับภาพและ CV เฉพาะกล้องนี้" }).click();
     await watch.getByRole("button", { name: /เลือกจุดอ้างอิงขอบน้ำในภาพ/ }).press("Enter", { timeout: 20_000 });
     await expect(watch.getByRole("status")).toContainText("บันทึกภาพอ้างอิงแล้ว");
+    const initialHeaderHeight = await dialog.locator(".cctv-modal-head").evaluate(el => el.getBoundingClientRect().height);
     if (process.env.NST_DESK_ARTIFACT_DIR) {
       mkdirSync(process.env.NST_DESK_ARTIFACT_DIR, { recursive: true });
       await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-reference-${width}.png`) });
@@ -93,6 +94,8 @@ for (const width of [1440, 1024, 390]) {
     const marker = page.getByRole("button", { name: new RegExp(`Canal camera test: CV reference set.*${receivedClock} ICT`) });
     await expect(marker).toBeVisible();
     await expect(marker).toBeFocused();
+    await expect(marker).toHaveCSS("outline-style", "solid");
+    await expect(marker).toHaveCSS("outline-width", "2px");
     await expect(marker).toContainText("CV reference set");
     await expect(marker).toContainText(`Received ${receivedClock} ICT`);
     if (process.env.NST_DESK_ARTIFACT_DIR) {
@@ -123,6 +126,7 @@ for (const width of [1440, 1024, 390]) {
     await page.clock.setSystemTime(new Date(await page.evaluate(() => Date.now()) + 120_000));
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(watch.getByRole("status")).toContainText("ภาพเก่า");
+    expect(await dialog.locator(".cctv-modal-head").evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(initialHeaderHeight + 1);
     await watch.getByRole("button", { name: "หยุดรับภาพ" }).focus();
     if (process.env.NST_DESK_ARTIFACT_DIR) await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-stale-focus-${width}.png`) });
     if (width <= 1100) {
