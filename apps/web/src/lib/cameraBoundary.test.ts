@@ -27,3 +27,10 @@ it("includes an exact four-percent rise despite floating-point rounding", () => 
   const ref = readMarkedBoundary(image(60), 100, 100, { x: .5, y: .6 })!;
   expect(compareBoundary({ ...ref, y: .6 }, { ...ref, y: .56, digest: ref.digest + 1 }, 60_000)).toBe("inspect-rise");
 });
+
+it("rejects invalid marks and non-finite comparison inputs", () => {
+  expect(readMarkedBoundary(image(60), 100, 100, { x: NaN, y: .6 })).toBeNull();
+  const r = readMarkedBoundary(image(60), 100, 100, { x: .5, y: .6 })!;
+  expect(compareBoundary(r, r, NaN)).toBe("unknown");
+  expect(compareBoundary(r, { ...r, y: NaN }, 60_000)).toBe("unknown");
+});

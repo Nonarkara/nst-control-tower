@@ -31,6 +31,7 @@ export function useGaugeWatch(cameras: CctvCamera[], _apiBase: string, enabled: 
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     let running = false;
     let sweepNo = 0;
 
@@ -43,15 +44,18 @@ export function useGaugeWatch(cameras: CctvCamera[], _apiBase: string, enabled: 
       running = true;
       try {
         const targets = pickEyesTargets(cams, sweepNo++);
-        await requestFrames(targets.map((t) => ({ id: t.camera.id, whepUrl: t.whepUrl })), FRAME_WAIT_MS);
+        await requestFrames(targets.map((t) => ({ id: t.camera.id, whepUrl: t.whepUrl })), FRAME_WAIT_MS, 120_000, controller.signal);
         if (cancelled) return;
 
         // Haze: every camera we managed to image.
         const hazeOutcomes: HazeOutcome[] = [];
         for (const t of targets) {
+          if (cancelled) return;
           const frame = getCachedFrame(t.camera.id);
-          if (!frame) continue;
-          hazeOutcomes.push(await analyzeHaze(t.camera, frame.dataUrl));
+          if (!frame || Date.now() - frame.capturedAt > 120_000 || frame.capturedAt > Date.now() + 5_000) continue;
+          const outcome = await analyzeHaze(t.camera, frame.dataUrl);
+          if (cancelled) return;
+          hazeOutcomes.push(outcome);
         }
         recordHazeSweep(hazeOutcomes);
 
@@ -80,8 +84,9 @@ export function useGaugeWatch(cameras: CctvCamera[], _apiBase: string, enabled: 
     const kick = window.setTimeout(sweep, 30_000);
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearInterval(id);
       window.clearTimeout(kick);
     };
-  }, []);
+  }, [enabled]);
 }

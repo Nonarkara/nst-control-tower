@@ -72,7 +72,9 @@ interface Interest {
 
 const interests = new Map<string, Set<Interest>>();
 const frames = new Map<string, WhepFrame>();
-const capturing = new Set<string>();
+const capturing = new Map<string, AbortController>();
+const failures = new Set<string>();
+const lastStartedAt = new Map<string, number>();
 /** Earliest epoch-ms at which a camera may be (re)captured. */
 const nextEligibleAt = new Map<string, number>();
 
@@ -97,6 +99,7 @@ function refillTokens(now: number): void {
 function currentStateFor(camId: string): FrameState {
   const frame = frames.get(camId);
   if (capturing.has(camId)) return { kind: "capturing", frame };
+  if (failures.has(camId)) return { kind: "error", frame };
   if (frame) return { kind: "ready", frame };
   return { kind: "idle" };
 }
@@ -148,9 +151,11 @@ function tick(): void {
     stopTickingIfIdle();
     return;
   }
-  // Fill the pool from current interests (Map insertion order — a stable, fair
-  // tour). Bounded by both the concurrency cap and the token bucket.
-  for (const camId of interests.keys()) {
+  // Least recently attempted first: an early camera must not starve the tail
+  // when a wall takes longer than REFRESH_MS to tour.
+  const queue = [...interests.keys()].sort((a, b) =>
+    (lastStartedAt.get(a) ?? 0) - (lastStartedAt.get(b) ?? 0));
+  for (const camId of queue) {
     if (activeCount >= MAX_CONCURRENT || tokens <= 0) break;
     const set = interests.get(camId);
     if (!set || set.size === 0) continue;
@@ -164,19 +169,25 @@ function tick(): void {
 }
 
 function startCapture(camId: string, whepUrl: string): void {
-  capturing.add(camId);
+  const controller = new AbortController();
+  capturing.set(camId, controller);
+  lastStartedAt.set(camId, Date.now());
   activeCount++;
   const startedAt = Date.now();
   notify(camId, currentStateFor(camId));
   notifyStats();
 
-  captureFrame(whepUrl)
+  captureFrame(whepUrl, controller.signal)
     .then((frame) => {
+      if (controller.signal.aborted) return;
+      failures.delete(camId);
       frames.set(camId, frame);
       nextEligibleAt.set(camId, Date.now() + REFRESH_MS);
       notify(camId, { kind: "ready", frame });
     })
     .catch(() => {
+      if (controller.signal.aborted) return;
+      failures.add(camId);
       const now = Date.now();
       // Fast failure ⇒ almost certainly the upstream 429 (arrives as a CORS
       // error with no status). Pause everything briefly and drain the bucket
@@ -194,6 +205,7 @@ function startCapture(camId: string, whepUrl: string): void {
       capturing.delete(camId);
       activeCount--;
       notifyStats();
+      stopTickingIfIdle();
     });
 }
 
@@ -213,7 +225,10 @@ function addInterest(camId: string, whepUrl: string, notifyFn: (s: FrameState) =
     const s = interests.get(camId);
     if (!s) return;
     s.delete(interest);
-    if (s.size === 0) interests.delete(camId);
+    if (s.size === 0) {
+      interests.delete(camId);
+      capturing.get(camId)?.abort();
+    }
     stopTickingIfIdle();
   };
 }
@@ -222,17 +237,18 @@ function addInterest(camId: string, whepUrl: string, notifyFn: (s: FrameState) =
  *  WHEP still. Returns the latest state (idle → capturing → ready, or error
  *  with the last good frame retained). */
 export function useWhepFrame(camId: string, whepUrl: string | undefined, active: boolean): FrameState {
-  const [state, setState] = useState<FrameState>(() => currentStateFor(camId));
+  const [snapshot, setSnapshot] = useState(() => ({ camId, whepUrl, state: currentStateFor(camId) }));
 
   useEffect(() => {
     if (!active || !whepUrl) {
-      setState(currentStateFor(camId));
+      setSnapshot({ camId, whepUrl, state: currentStateFor(camId) });
       return;
     }
-    return addInterest(camId, whepUrl, setState);
+    return addInterest(camId, whepUrl, state => setSnapshot({ camId, whepUrl, state }));
   }, [camId, whepUrl, active]);
 
-  return state;
+  return snapshot.camId === camId && snapshot.whepUrl === whepUrl
+    ? snapshot.state : currentStateFor(camId);
 }
 
 export interface CaptureStats {
@@ -265,18 +281,24 @@ export async function requestFrames(
   targets: ReadonlyArray<{ id: string; whepUrl: string }>,
   timeoutMs = 45_000,
   maxAgeMs = 120_000,
+  signal?: AbortSignal,
 ): Promise<void> {
-  if (targets.length === 0) return;
+  if (targets.length === 0 || signal?.aborted) return;
   const releases = targets.map((t) => addInterest(t.id, t.whepUrl, () => {}));
   const deadline = Date.now() + timeoutMs;
   try {
-    while (Date.now() < deadline) {
+    while (!signal?.aborted && Date.now() < deadline) {
       const now = Date.now();
       if (targets.every((t) => {
         const f = frames.get(t.id);
-        return f != null && now - f.capturedAt <= maxAgeMs;
+        return f != null && Number.isFinite(f.capturedAt) && f.capturedAt <= now + 5_000 && now - f.capturedAt <= maxAgeMs;
       })) return;
-      await new Promise((r) => setTimeout(r, 1_500));
+      await new Promise<void>(resolve => {
+        const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
+        const timer = setTimeout(done, 1_500);
+        signal?.addEventListener("abort", done, { once: true });
+        if (signal?.aborted) done();
+      });
     }
   } finally {
     for (const release of releases) release();

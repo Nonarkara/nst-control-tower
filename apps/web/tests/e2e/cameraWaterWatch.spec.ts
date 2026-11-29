@@ -1,6 +1,6 @@
 import { test, expect } from "./fixtures";
 import { ensureSectionOpen } from "./floodSmokeHelpers";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 test.describe.configure({ timeout: 90_000 });
 for (const width of [1440, 1024, 390]) {
@@ -70,6 +70,12 @@ for (const width of [1440, 1024, 390]) {
     await watch.getByRole("button", { name: "เปิดรับภาพและ CV เฉพาะกล้องนี้" }).click();
     await watch.getByRole("button", { name: /เลือกจุดอ้างอิงขอบน้ำในภาพ/ }).press("Enter", { timeout: 20_000 });
     await expect(watch.getByRole("status")).toContainText("บันทึกภาพอ้างอิงแล้ว");
+    if (process.env.NST_DESK_ARTIFACT_DIR) {
+      mkdirSync(process.env.NST_DESK_ARTIFACT_DIR, { recursive: true });
+      await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-reference-${width}.png`) });
+      const geometry = await watch.evaluate(el => ({ watch: el.getBoundingClientRect().toJSON(), actions: el.querySelector(".flood-watch-actions")?.getBoundingClientRect().toJSON(), viewport: { width: innerWidth, height: innerHeight } }));
+      writeFileSync(resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-${width}.json`), JSON.stringify(geometry, null, 2));
+    }
     await showOnMap.click();
     await expect(dialog).toBeHidden();
     const marker = page.getByRole("button", { name: /Canal camera test: CV reference set.*20:00 ICT/ });
@@ -84,6 +90,8 @@ for (const width of [1440, 1024, 390]) {
     await page.clock.setFixedTime(new Date("2026-10-21T20:01:45+07:00"));
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(watch.getByRole("status")).toContainText("ภาพเก่า");
+    await watch.getByRole("button", { name: "หยุดรับภาพ" }).focus();
+    if (process.env.NST_DESK_ARTIFACT_DIR) await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-stale-focus-${width}.png`) });
     if (width <= 1100) {
       await showOnMap.click();
       const staleMarker = page.getByRole("button", { name: /CV frame stale · received 20:00 ICT/ });
@@ -95,6 +103,12 @@ for (const width of [1440, 1024, 390]) {
       await dialog.getByRole("button", { name: /Stop watch and close/ }).click();
       await expect(page.locator("#map-camera-water-watch")).toHaveCount(0);
       await expect(page.getByRole("main", { name: "City map" })).toBeFocused();
+      await page.getByRole("button", { name: /^Open CCTV command center/ }).click();
+      const cell = page.locator('[data-cam-id="wl-fixture"]');
+      await expect(cell.locator(".cctv-cell__live")).toHaveText("STALE");
+      await expect(cell).toHaveAccessibleName(/STALE/);
+      await expect(cell).not.toHaveClass(/is-live/);
+      if (process.env.NST_DESK_ARTIFACT_DIR) await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-wall-stale-${width}.png`) });
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (process.env.BUILDING_SCREENSHOTS) {
