@@ -44,7 +44,7 @@ for (const width of [1440, 1024, 390]) {
       Object.defineProperty(window, "RTCPeerConnection", { value: FixturePeer });
     });
     await page.clock.install({ time: new Date("2026-10-21T20:00:00+07:00") });
-    await page.route("**/api/cctv?**", r => r.fulfill({ json: { features: [{ id: "wl-fixture", sourceId: "WLTEST", name: "Canal camera test", lat: 8.411, lng: 99.966, category: "water", status: "online", embedUrl: "https://nstcctv.nakhoncity.org/cam/WLTEST_sub/" }], meta: { source: "fixture", fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "live" } } }));
+    await page.route("**/api/cctv?**", r => r.fulfill({ json: { features: [{ id: "wl-fixture", sourceId: "WLTEST", name: "Canal camera test", lat: 8.411, lng: 99.966, category: "water", status: "online", vendor: "nst-municipality", embedUrl: "https://nstcctv.nakhoncity.org/cam/WLTEST_sub/" }], meta: { source: "fixture", fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "live" } } }));
     // Exercise the deployed CSP with the approved origin, while intercepting every fixture request.
     let captured = false;
     await page.route("https://nstcctv.nakhoncity.org/cam/WLTEST_sub/**", async route => {
@@ -164,7 +164,7 @@ for (const width of [1440, 1024, 390]) {
 test("changing the flood-watch camera starts an independent stopped session", async ({ page }) => {
   await page.route("**/api/cctv**", route => route.fulfill({ json: {
     features: ["A", "B"].map(id => ({ id, sourceId: id, name: `Canal ${id}`, lat: 8.411, lng: 99.966,
-      category: "water", status: "online", embedUrl: `https://nstcctv.nakhoncity.org/cam/${id}_sub/` })),
+      category: "water", status: "online", vendor: "nst-municipality", embedUrl: `https://nstcctv.nakhoncity.org/cam/${id}_sub/` })),
     meta: { source: "fixture", fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "live" },
   } }));
   await page.route("https://nstcctv.nakhoncity.org/**", route => route.abort());

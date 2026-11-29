@@ -7,7 +7,7 @@ import type { CctvCamera } from "../map/layers";
 const cache = vi.hoisted(() => vi.fn());
 vi.mock("../lib/cctvCapturePool", () => ({ getCachedFrame: cache }));
 const camera: CctvCamera = { id: "nstcctv-WL005", name: "Canal camera", lat: 8.411, lng: 99.966,
-  category: "water", status: "online", embedUrl: "https://nstcctv.nakhoncity.org/cam/WL005_sub/",
+  category: "water", status: "online", vendor: "nst-municipality", embedUrl: "https://nstcctv.nakhoncity.org/cam/WL005_sub/",
   embedHdUrl: "https://nstcctv.nakhoncity.org/cam/WL005/" };
 const at = new Date("2026-10-21T20:00:00+07:00").getTime();
 beforeEach(() => { cache.mockReset(); vi.useFakeTimers(); vi.setSystemTime(at); });
