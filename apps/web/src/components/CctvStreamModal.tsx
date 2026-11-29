@@ -115,8 +115,8 @@ export function CctvStreamModal({ camera, onClose, open = true, closeStopsWatch 
               <span className={`cctv-status cctv-status--${camera.status ?? "unknown"}`}>{statusLabel(camera)}</span>
             </p>
           </div>
-          <button type="button" className="btn" onClick={onClose}>
-            {closeStopsWatch ? "Stop watch and close" : "Close"} <kbd>Esc</kbd>
+          <button type="button" className="btn" aria-label={closeStopsWatch ? "Stop watch and close" : "Close"} onClick={onClose}>
+            {closeStopsWatch ? "Stop & close" : "Close"} <kbd>Esc</kbd>
           </button>
         </header>
 

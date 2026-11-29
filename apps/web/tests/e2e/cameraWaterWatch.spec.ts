@@ -81,6 +81,14 @@ for (const width of [1440, 1024, 390]) {
     const marker = page.getByRole("button", { name: /Canal camera test: CV reference set.*20:00 ICT/ });
     await expect(marker).toBeVisible();
     await expect(marker).toBeFocused();
+    await expect(marker).toContainText("CV reference set");
+    await expect(marker).toContainText("Received 20:00 ICT");
+    const markerBox = await marker.boundingBox();
+    expect(markerBox).not.toBeNull();
+    expect(markerBox!.y).toBeGreaterThanOrEqual(0);
+    expect(markerBox!.x).toBeGreaterThanOrEqual(0);
+    expect(markerBox!.x + markerBox!.width).toBeLessThanOrEqual(width);
+    expect(markerBox!.y + markerBox!.height).toBeLessThanOrEqual(width === 390 ? 844 : 900);
     if (process.env.NST_DESK_ARTIFACT_DIR) {
       await page.screenshot({ path: resolve(process.env.NST_DESK_ARTIFACT_DIR, `camera-watch-map-${width}.png`) });
     }

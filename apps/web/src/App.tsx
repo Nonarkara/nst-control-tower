@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, memo
 import DeckGL from "@deck.gl/react";
 import type { Layer, ControllerProps } from "@deck.gl/core";
 import { FlyToInterpolator, LinearInterpolator, AmbientLight, DirectionalLight, LightingEffect } from "@deck.gl/core";
-import { Map as MapLibreMap } from "react-map-gl/maplibre";
+import { Map as MapLibreMap, Marker } from "react-map-gl/maplibre";
 import * as maplibregl from "maplibre-gl";
 import mapLibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { hasGoogleKey } from "./lib/googleKey";
@@ -53,7 +53,6 @@ import {
   campusBoundaryLayer,
   cctvLayer,
   cctvPulseLayer,
-  cameraWaterSignalLayers,
   devicePresenceLayer,
   himawariInfraredLayer,
   openTopoTerrainLayer,
@@ -2318,10 +2317,6 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     setSelectedCctv(null);
     if (stopsWatch) requestAnimationFrame(() => document.getElementById("city-map")?.focus());
   };
-  const mapSignalLayers = useMemo(
-    () => showMapWatch && watchedCamera ? cameraWaterSignalLayers(watchedCamera, signalText) : [],
-    [showMapWatch, watchedCamera, signalText],
-  );
   const allLayers = useMemo<Layer[]>(() => {
     // Each animated/hook layer is already null when its layer is disabled —
     // the hooks own those gates. Rain radar sits under the vectors; arrows
@@ -2329,7 +2324,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     const radar = rainRadar.layer as Layer | null;
     const wwFlow = waterwayFlow.layer as Layer | null;
     const cctvPulse = cctvPulseLayer(highlightedCctvId, cctv.data, cctvPulseRadius);
-    if (!streetFloodSimLayer && !flowAnim.layer && !radar && !wwFlow && riverLabels.length === 0 && !cctvPulse && mapSignalLayers.length === 0) {
+    if (!streetFloodSimLayer && !flowAnim.layer && !radar && !wwFlow && riverLabels.length === 0 && !cctvPulse) {
       return layers;
     }
     let backgroundEnd = 0;
@@ -2343,9 +2338,8 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
       ...riverLabels,
       ...(cctvPulse ? [cctvPulse] : []),
       ...(flowAnim.layer ? [flowAnim.layer as Layer] : []),
-      ...mapSignalLayers,
     ];
-  }, [layers, streetFloodSimLayer, flowAnim.layer, rainRadar.layer, waterwayFlow.layer, riverLabels, highlightedCctvId, cctv.data, cctvPulseRadius, mapSignalLayers]);
+  }, [layers, streetFloodSimLayer, flowAnim.layer, rainRadar.layer, waterwayFlow.layer, riverLabels, highlightedCctvId, cctv.data, cctvPulseRadius]);
 
   // Feature counts — passed to LayerPalette so every toggle shows a number,
   // making it immediately obvious whether the layer has data or not.
@@ -3063,6 +3057,15 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
                   here in the MapLibre style spec (they render reliably as static
                   style sources, unlike dynamically-added <Source> overlays). */}
 
+              {showMapWatch && watchedCamera && <Marker longitude={watchedCamera.lng} latitude={watchedCamera.lat} anchor="bottom">
+                <button type="button" id="map-camera-water-watch" className="camera-water-marker"
+                  aria-label={`${watchedCamera.name}: ${signalText}. Manage camera watch`}
+                  onClick={event => { event.stopPropagation(); setSelectedCctv(watchedCamera); }}>
+                  <strong>{watchedCamera.name}</strong>
+                  <span>{cameraSignalText}</span>
+                  {signalClock && <small>Received {signalClock} ICT · เวลาได้รับภาพ</small>}
+                </button>
+              </Marker>}
             </MapLibreMap>
           </DeckGL>
           <BuildingSearch
@@ -3101,14 +3104,9 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
               <button onClick={() => zoomBy(0.6)} aria-label="Zoom in" className="zoom-btn">+</button>
               <button onClick={() => zoomBy(-0.6)} aria-label="Zoom out" className="zoom-btn">−</button>
             </div>
-            {showMapWatch && watchedCamera && (
-              <button type="button" id="map-camera-water-watch" className="zoom-btn"
-                aria-label={`${watchedCamera.name}: ${signalText}. Manage camera watch`}
-                title={signalText}
-                onClick={() => setSelectedCctv(watchedCamera)}>
-                CV
-              </button>
-            )}
+            {showMapWatch && watchedCamera && <button type="button" className="zoom-btn"
+              aria-label="Manage active camera watch" title="Manage active camera watch"
+              onClick={() => setSelectedCctv(watchedCamera)}>CV</button>}
           </div>
           {/* Bottom-left HUD: building-type legend (when buildings are shown) + live coordinate readout */}
           <div className="map-hud-bl">

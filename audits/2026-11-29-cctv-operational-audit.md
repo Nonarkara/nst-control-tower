@@ -12,6 +12,8 @@ Task: an operator must identify the camera, judge whether its received image is 
 - The 60-second municipal status check was nested inside the 10-minute inventory cache. Independent versioned caches now preserve inventory clocks and reject expired status snapshots; unavailable status becomes unknown.
 - Invalid boundary marks/non-finite comparison inputs now produce unknown, rather than a usable comparison.
 
+- Render review found a long close label adding48px to the phone header, and a generic CV control without its geographically anchored signal visible. Compact close wording preserves its accessible name; the camera annotation moves to MapLibre's geographic DOM layer, displaying camera identity, comparison state and receipt time, with a separate persistent management shortcut. Current renders must confirm this repair.
+
 ## Data and unmet needs
 
 Bounded inspection found operational audit screenshots/provider payloads, scalar feed history and browser-local frame/reference maps. Those locations do not establish a durable camera-frame collection with labels, surveyed elevations, paired gauge observations or validated error bounds. The CV event buffer is process memory, not a footage archive. Preserve existing archives and collection services.
