@@ -57,7 +57,9 @@ jobs:
 
   e2e:
     name: Playwright smoke tests
-    runs-on: ubuntu-latest
+    # Playwright 1.60.0 has no browser dependency bundle for Ubuntu 26.04.
+    # Keep the browser gate on its supported runner when ubuntu-latest moves.
+    runs-on: ubuntu-24.04
     needs: unit
     permissions:
       contents: read

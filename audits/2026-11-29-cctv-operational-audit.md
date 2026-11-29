@@ -18,6 +18,8 @@ Bounded inspection found operational audit screenshots/provider payloads, scalar
 
 The current watch compares an operator-marked image edge within one open browser tab. It does not identify water reliably under all lighting/PTZ/reflection conditions, run shared continuous monitoring, measure metres, establish safety or issue official warnings. WL005 remains a calibration candidate, not a calibrated instrument. Next evidence needed: authorized retention specification; per-camera datum and reference elevations; paired day/night frames and readings; independent validation across glare, rain, darkness, occlusion and camera movement. Do not train on unlabeled operational screenshots or substitute new receipt clocks for source clocks.
 
+- CI itself had drifted: ubuntu-latest selected26.04, unsupported by the pinned Playwright1.60.0 installer. The browser job now pins Ubuntu24.04; test coverage and deployment gates remain intact. Evidence: run46273797966 browser-install failure.
+
 ## Verification and release gates
 
 Focused lifecycle, fairness, shared-subscriber, future-clock, boundary and adapter tests accompany the repairs. Independent source review, exact-head full CI, three-width reference/stale/focus renders, main CI, automatic web/API deployment and live version checks are required before a release verdict. Browser fixtures intercept camera requests; they do not prove municipal stream availability or calibrated CV accuracy. Record final run IDs, render evidence and any limits separately in the retained release artifacts.
