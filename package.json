@@ -23,7 +23,8 @@
   "pnpm": {
     "overrides": {
       "fflate@>=0.7.0 <0.7.5": "0.7.5",
-      "@loaders.gl/textures>texture-compressor": "-"
+      "@loaders.gl/textures>texture-compressor": "-",
+      "fast-xml-parser@>=5.0.0 <5.12.0": "5.12.0"
     }
   }
 }

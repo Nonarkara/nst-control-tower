@@ -1,8 +1,8 @@
 import type { NormalizedFeed } from "@nst/shared";
-import { cacheAgeMinutes, cachedWithStale as cached } from "../lib/cache.js";
+import { cacheAgeMinutes, cached, cachedWithStale } from "../lib/cache.js";
 import { inBbox } from "../lib/bbox.js";
 import { fetchJsonOrThrow } from "./common.js";
-import type { CctvCategory, CctvCamera, CctvStatus } from "./cctv.js";
+import type { CctvCategory, CctvCamera } from "./cctv.js";
 
 /**
  * NST Municipality CCTV — https://nstcctv.nakhoncity.org/
@@ -52,15 +52,20 @@ export function nstCctvCategory(id: string, group: string | undefined): CctvCate
  *  and the status have independent TTLs). Returns null on outage — the
  *  camera list still surfaces with `status: "unknown"` and the meta.note
  *  advertises that status is unavailable. */
-async function fetchStatusMap(): Promise<Record<string, "online" | "offline"> | null> {
-  return cached("cctv-nst-status", 60, async () => {
+interface StatusSnapshot {
+  statuses: Record<string, "online" | "offline">;
+  fetchedAt: string;
+}
+
+async function fetchStatusMap(): Promise<StatusSnapshot | null> {
+  return cached("cctv-nst-status-v2", 60, async () => {
     try {
       const payload = await fetchJsonOrThrow<Record<string, string>>(STATUS_ENDPOINT);
       const out: Record<string, "online" | "offline"> = {};
       for (const [k, v] of Object.entries(payload ?? {})) {
         if (v === "online" || v === "offline") out[k] = v;
       }
-      return out;
+      return { statuses: out, fetchedAt: new Date().toISOString() };
     } catch {
       return null;
     }
@@ -76,14 +81,12 @@ interface NstCamera {
 }
 
 async function fetchNstCctvInner(): Promise<NormalizedFeed<CctvCamera>> {
-  return cached("cctv-nst-municipality", TTL_SECONDS, async () => {
+  return cachedWithStale("cctv-nst-municipality-inventory-v2", TTL_SECONDS, async () => {
     const fetchedAt = new Date().toISOString();
     const payload = await fetchJsonOrThrow<NstCamera[]>(ENDPOINT);
     const list = Array.isArray(payload) ? payload : [];
-    const statusMap = await fetchStatusMap();
 
     const features: CctvCamera[] = [];
-    let onlineCount = 0;
     for (const cam of list) {
       const lat = typeof cam.lat === "number" && Number.isFinite(cam.lat) ? cam.lat : null;
       const lng = typeof cam.lng === "number" && Number.isFinite(cam.lng) ? cam.lng : null;
@@ -91,8 +94,6 @@ async function fetchNstCctvInner(): Promise<NormalizedFeed<CctvCamera>> {
       if (!id || lat === null || lng === null) continue;
       if (!inBbox(lng, lat)) continue;
       const category = nstCctvCategory(id, cam.group);
-      const status: CctvStatus = (statusMap?.[id] as CctvStatus | undefined) ?? "unknown";
-      if (status === "online") onlineCount++;
       features.push({
         id: `nstcctv-${id}`,
         sourceId: id,
@@ -101,7 +102,7 @@ async function fetchNstCctvInner(): Promise<NormalizedFeed<CctvCamera>> {
         lng,
         vendor: NST_CCTV_VENDOR,
         category,
-        status,
+        status: "unknown",
         // SD iframe URL — what the upstream site itself uses for the popup
         // player. The CctvStreamModal embeds it via <iframe>.
         embedUrl: `${STREAM_BASE}/cam/${encodeURIComponent(id)}_sub/`,
@@ -113,11 +114,6 @@ async function fetchNstCctvInner(): Promise<NormalizedFeed<CctvCamera>> {
       });
     }
 
-    const note =
-      statusMap === null
-        ? "nstcctv.nakhoncity.org status unavailable — live online/offline cannot be determined"
-        : `${onlineCount}/${features.length} municipal cameras online`;
-
     return {
       features,
       meta: {
@@ -125,7 +121,6 @@ async function fetchNstCctvInner(): Promise<NormalizedFeed<CctvCamera>> {
         fetchedAt,
         ageMinutes: cacheAgeMinutes(fetchedAt),
         fallbackTier: features.length > 0 ? "live" : "scenario",
-        ...(note ? { note } : {}),
       },
     };
   });
@@ -136,7 +131,28 @@ async function fetchNstCctvInner(): Promise<NormalizedFeed<CctvCamera>> {
 // adapter — keeps the combined feed resilient when either source is down.
 export async function fetchNstCctv(): Promise<NormalizedFeed<CctvCamera>> {
   try {
-    return await fetchNstCctvInner();
+    // Cache physical inventory independently. A cached list must never retain
+    // online/offline claims after the status endpoint's 60-second window.
+    const [inventory, snapshot] = await Promise.all([fetchNstCctvInner(), fetchStatusMap()]);
+    const statusAge = snapshot ? Date.now() - Date.parse(snapshot.fetchedAt) : Infinity;
+    const statusSnapshot = statusAge >= 0 && statusAge <= 60_000 ? snapshot : null;
+    const features = inventory.features.map<CctvCamera>(camera => ({
+      ...camera,
+      status: (camera.sourceId ? statusSnapshot?.statuses[camera.sourceId] : undefined) ?? "unknown",
+    }));
+    const onlineCount = features.filter(camera => camera.status === "online").length;
+    const inventoryExpired = Date.now() - Date.parse(inventory.meta.fetchedAt) > TTL_SECONDS * 1000;
+    return {
+      features,
+      meta: {
+        ...inventory.meta,
+        ageMinutes: cacheAgeMinutes(inventory.meta.fetchedAt),
+        fallbackTier: inventoryExpired && features.length ? "cache" : inventory.meta.fallbackTier,
+        note: statusSnapshot
+          ? `${onlineCount}/${features.length} municipal cameras online · status checked ${statusSnapshot.fetchedAt}`
+          : "nstcctv.nakhoncity.org status unavailable — live online/offline cannot be determined",
+      },
+    };
   } catch {
     const fetchedAt = new Date().toISOString();
     return {

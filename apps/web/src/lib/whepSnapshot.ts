@@ -29,58 +29,72 @@ export interface WhepFrame {
   capturedAt: number;
 }
 
-/** `requestVideoFrameCallback` isn't in every lib.dom version and its real
- *  signature is `(now, metadata) => void`; we only need "a frame landed", so
- *  we access it through a narrow structural cast rather than redeclaring it on
- *  HTMLVideoElement (which would conflict with the built-in type). */
-function getRvfc(video: HTMLVideoElement): ((cb: () => void) => number) | undefined {
-  const fn = (video as unknown as { requestVideoFrameCallback?: unknown }).requestVideoFrameCallback;
-  return typeof fn === "function" ? (fn as (cb: () => void) => number).bind(video) : undefined;
-}
-
-/** Resolve once the peer connection has gathered its ICE candidates, or after
- *  a short cap (host-only candidates gather almost instantly; we never want to
- *  block the whole flow on a slow relay we don't have anyway). */
-function waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
-  if (pc.iceGatheringState === "complete") return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => {
-      pc.removeEventListener("icegatheringstatechange", onChange);
-      resolve();
-    };
-    const onChange = () => {
-      if (pc.iceGatheringState === "complete") done();
-    };
-    pc.addEventListener("icegatheringstatechange", onChange);
-    window.setTimeout(done, ICE_GATHER_MS);
+/** Race every asynchronous negotiation step against the shared deadline, even
+ * browser WebRTC methods that do not accept AbortSignal. */
+function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { cleanup(); reject(new Error("aborted")); };
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    // Attach handlers even when already aborted, so later failures are consumed.
+    work.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
-/** Resolve once the <video> has a real, non-empty frame ready to paint. */
+function waitForIceGathering(pc: RTCPeerConnection, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new Error("aborted"));
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      pc.removeEventListener("icegatheringstatechange", onChange);
+      signal.removeEventListener("abort", onAbort);
+    };
+    const done = () => { cleanup(); resolve(); };
+    const onAbort = () => { cleanup(); reject(new Error("aborted")); };
+    const onChange = () => { if (pc.iceGatheringState === "complete") done(); };
+    const timer = window.setTimeout(done, ICE_GATHER_MS);
+    pc.addEventListener("icegatheringstatechange", onChange);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Own every scheduled callback until it is settled or cancelled. */
 function waitForDecodedFrame(video: HTMLVideoElement, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new Error("aborted"));
-    const onAbort = () => reject(new Error("aborted"));
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    const grab = () => {
-      if (video.videoWidth > 0 && video.videoHeight > 0) {
-        window.setTimeout(() => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        }, FRAME_SETTLE_MS);
-      } else {
-        // No dimensions yet — poll on the next frame.
-        requestAnimationFrame(grab);
-      }
+    let done = false;
+    let raf: number | undefined;
+    let rvfc: number | undefined;
+    let settle: number | undefined;
+    const cleanup = () => {
+      if (raf !== undefined) window.cancelAnimationFrame(raf);
+      if (rvfc !== undefined) video.cancelVideoFrameCallback?.(rvfc);
+      if (settle !== undefined) window.clearTimeout(settle);
+      video.removeEventListener("loadeddata", grab);
+      signal.removeEventListener("abort", onAbort);
     };
-
-    const rvfc = getRvfc(video);
-    if (rvfc) {
-      rvfc(() => grab());
+    const finish = (error?: Error) => {
+      if (done) return;
+      done = true; cleanup();
+      if (error) reject(error); else resolve();
+    };
+    const onAbort = () => finish(new Error("aborted"));
+    const grab = () => {
+      if (done || signal.aborted) return;
+      // loadeddata and rAF can race; keep only one pending callback/timer.
+      if (raf !== undefined) { window.cancelAnimationFrame(raf); raf = undefined; }
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        if (settle === undefined) settle = window.setTimeout(() => finish(), FRAME_SETTLE_MS);
+      } else raf = window.requestAnimationFrame(grab);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (typeof video.requestVideoFrameCallback === "function") {
+      rvfc = video.requestVideoFrameCallback(grab);
     } else {
-      video.addEventListener("loadeddata", () => grab(), { once: true });
-      requestAnimationFrame(grab);
+      video.addEventListener("loadeddata", grab);
+      raf = window.requestAnimationFrame(grab);
     }
   });
 }
@@ -88,13 +102,14 @@ function waitForDecodedFrame(video: HTMLVideoElement, signal: AbortSignal): Prom
 /**
  * Capture one frame from a WHEP endpoint. Rejects on timeout, HTTP error
  * (including 429 — the caller should back that camera off), or if the stream
- * never produces a frame. Always tears down the connection + DELETEs the
- * WHEP session on the way out.
+ * never produces a frame. Always tears down the local connection; the municipal server reaps
+ * disconnected sessions without an extra DELETE request.
  */
 export async function captureFrame(
   whepUrl: string,
   externalSignal?: AbortSignal,
 ): Promise<WhepFrame> {
+  if (externalSignal?.aborted) throw new Error("aborted");
   if (typeof RTCPeerConnection === "undefined") {
     throw new Error("webrtc-unsupported");
   }
@@ -102,18 +117,20 @@ export async function captureFrame(
   const controller = new AbortController();
   const { signal } = controller;
   const onExternalAbort = () => controller.abort();
-  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-  const timeout = window.setTimeout(() => controller.abort(), CAPTURE_TIMEOUT_MS);
-
-  const pc = new RTCPeerConnection({ iceServers: [] });
   const video = document.createElement("video");
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
   video.muted = true;
   video.playsInline = true;
   video.autoplay = true;
+  const timeout = window.setTimeout(() => controller.abort(), CAPTURE_TIMEOUT_MS);
+  let onTrack: ((event: RTCTrackEvent) => void) | undefined;
 
   const cleanup = () => {
     window.clearTimeout(timeout);
     externalSignal?.removeEventListener("abort", onExternalAbort);
+    if (onTrack) pc.removeEventListener("track", onTrack);
+    controller.abort();
     try {
       video.pause();
       video.srcObject = null;
@@ -132,32 +149,31 @@ export async function captureFrame(
   };
 
   try {
-    const trackReady = new Promise<MediaStream>((resolve, reject) => {
-      if (signal.aborted) return reject(new Error("aborted"));
-      signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-      pc.addEventListener("track", (e) => {
-        if (e.streams[0]) resolve(e.streams[0]);
-      });
+    // This promise cannot reject before it is awaited. Abort is handled by
+    // abortable() at the point of use, avoiding abandoned rejection handlers.
+    const trackReady = new Promise<MediaStream>((resolve) => {
+      onTrack = (e) => { if (e.streams[0]) resolve(e.streams[0]); };
+      pc.addEventListener("track", onTrack);
     });
 
     pc.addTransceiver("video", { direction: "recvonly" });
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await waitForIceGathering(pc);
+    const offer = await abortable(pc.createOffer(), signal);
+    await abortable(pc.setLocalDescription(offer), signal);
+    await waitForIceGathering(pc, signal);
 
-    const res = await fetch(whepUrl, {
+    const res = await abortable(fetch(whepUrl, {
       method: "POST",
       headers: { "Content-Type": "application/sdp" },
       body: pc.localDescription?.sdp ?? offer.sdp ?? "",
       signal,
-    });
+    }), signal);
     if (!res.ok) throw new Error(`whep-http-${res.status}`);
-    const answerSdp = await res.text();
-    await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    const answerSdp = await abortable(res.text(), signal);
+    await abortable(pc.setRemoteDescription({ type: "answer", sdp: answerSdp }), signal);
 
-    const stream = await trackReady;
+    const stream = await abortable(trackReady, signal);
     video.srcObject = stream;
-    await video.play().catch(() => {}); // muted autoplay — a rejection is fine
+    await abortable(video.play().catch(() => {}), signal); // muted autoplay — a rejection is fine
     await waitForDecodedFrame(video, signal);
 
     const canvas = document.createElement("canvas");

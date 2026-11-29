@@ -11,3 +11,17 @@
 .camera-water-watch .flood-watch-image > span { position: absolute; color: var(--warn); transform: translate(-50%, -50%); pointer-events: none; }
 .camera-water-watch__boundary { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--warn); pointer-events: none; }
 .cctv-modal-head { position: sticky; top: 0; background: var(--panel); z-index: 2; }
+
+/* A geographic annotation, sized by camera identity, state and receipt time. */
+.camera-water-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
+.camera-water-anchor { width: max-content; max-width: min(240px, calc(100vw - 32px)); pointer-events: auto; position: absolute; z-index: 2; transform: translate(-50%, -100%); }
+.camera-water-marker { position: relative; display: grid; gap: 2px; max-width: min(240px, 70vw); min-height: 44px; padding: var(--s-2); border: 1px solid var(--ink); background: var(--panel); color: var(--ink); font: inherit; font-size: var(--text-sm); line-height: 1.3; text-align: start; cursor: pointer; }
+.camera-water-marker small { font-size: var(--text-xs); }
+.camera-water-marker::after { content: ""; position: absolute; bottom: -6px; left: calc(50% - 6px); border-inline: 6px solid transparent; border-top: 6px solid var(--ink); }
+
+.cctv-source-preview { display: grid; gap: var(--s-2); padding: var(--s-3); font-size: var(--text-sm); line-height: 1.4; }
+.cctv-source-preview p, .cctv-source-preview figure { margin: 0; }
+.cctv-source-preview__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.cctv-source-preview figcaption { font-size: var(--text-xs); margin-top: var(--s-1); }
+
+.camera-water-marker:focus { outline: 2px solid var(--focus); outline-offset: 2px; }

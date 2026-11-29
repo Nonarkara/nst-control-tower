@@ -3,7 +3,7 @@
  * metres, confirm flooding, or establish safety. Reflections/IR/PTZ can fool it. */
 export interface BoundaryReading { y: number; contrast: number; mean: number; digest: number; width: number; height: number; scene: number[] }
 export function readMarkedBoundary(data: Uint8ClampedArray, width: number, height: number, mark: { x: number; y: number }): BoundaryReading | null {
-  if (width < 16 || height < 16 || data.length !== width * height * 4 || mark.x < 0 || mark.x > 1 || mark.y < 0 || mark.y > 1) return null;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || !Number.isFinite(mark.x) || !Number.isFinite(mark.y) || width < 16 || height < 16 || data.length !== width * height * 4 || mark.x < 0 || mark.x > 1 || mark.y < 0 || mark.y > 1) return null;
   const x0 = Math.max(0, Math.floor((mark.x - 0.08) * width));
   const x1 = Math.min(width, Math.ceil((mark.x + 0.08) * width));
   const start = Math.max(3, Math.floor((mark.y - 0.08) * height));
@@ -40,6 +40,7 @@ export function readMarkedBoundary(data: Uint8ClampedArray, width: number, heigh
   return contrast >= 18 && boundary >= 0 ? { y: boundary / height, contrast, mean, digest: digest >>> 0, width, height, scene } : null;
 }
 export function compareBoundary(reference: BoundaryReading, current: BoundaryReading, elapsedMs: number): "unknown" | "repeat" | "inspect-rise" | "no-significant-change" {
+  if (!Number.isFinite(elapsedMs) || ![reference.y, current.y, reference.mean, current.mean, reference.contrast, current.contrast, ...reference.scene, ...current.scene].every(Number.isFinite)) return "unknown";
   if (elapsedMs <= 0 || elapsedMs > 3600_000 || Math.abs(current.mean - reference.mean) > 35 || current.contrast < 18) return "unknown";
   if (reference.width !== current.width || reference.height !== current.height || reference.scene.length !== current.scene.length) return "unknown";
   const sceneChange = reference.scene.reduce((sum, value, i) => sum + Math.abs(value - current.scene[i]!), 0) / Math.max(1, reference.scene.length);

@@ -186,7 +186,7 @@ export function CctvCommandCenter({ cameras, side, highlightedId, onSelect, onEx
           <span className="num">{summary.online}</span>
           <span className="cctv-cc__title-sep">/</span>
           <span className="num">{summary.total}</span>
-          <span className="cctv-cc__title-unit">live</span>
+          <span className="cctv-cc__title-unit">online</span>
         </h2>
         <div className="cctv-cc__streams mono" aria-live="polite">
           <span className="num">{capStats.imaged}</span>
@@ -196,8 +196,6 @@ export function CctvCommandCenter({ cameras, side, highlightedId, onSelect, onEx
           )}
         </div>
         <div className="cctv-cc__clock mono" aria-hidden="true">
-          <span className="cctv-cc__clock-dot" />
-          <span className="cctv-cc__clock-label">LIVE</span>
           <span className="num cctv-cc__clock-time">{now}</span>
           <span className="cctv-cc__clock-tz">ICT</span>
         </div>
@@ -273,6 +271,7 @@ export function CctvCommandCenter({ cameras, side, highlightedId, onSelect, onEx
           <div className="cctv-cc__wall" ref={wallRef}>
             {myHalf.map((c) => (
               <CameraCell
+                now={Date.now()}
                 key={c.id}
                 camera={c}
                 tone={statusTone(c.status)}
@@ -324,9 +323,10 @@ interface CellProps {
   tone: string;
   highlighted: boolean;
   onClick: (camera: CctvCamera) => void;
+  now: number;
 }
 
-function CameraCell({ camera, tone, highlighted, onClick }: CellProps) {
+function CameraCell({ camera, tone, highlighted, onClick, now }: CellProps) {
   const isOffline = camera.status === "offline";
   const whepUrl = whepUrlFor(camera);
   const hasStream = !isOffline && !!whepUrl;
@@ -358,19 +358,20 @@ function CameraCell({ camera, tone, highlighted, onClick }: CellProps) {
   // there isn't one yet.
   const frameState: FrameState = useWhepFrame(camera.id, whepUrl, inView && hasStream);
   const frame = frameState.frame;
-  const isLive = !!frame; // a real captured image is on screen
+  const isRecent = !!frame && Number.isFinite(frame.capturedAt) && now - frame.capturedAt <= 90_000 && frame.capturedAt <= now + 5_000;
+  const frameLabel = !isRecent ? "STALE" : isOffline || frameState.kind === "error" ? "RETRY" : "STILL";
   const category = camera.category ?? "other";
 
   return (
     <div
       role="button"
       tabIndex={0}
-      className={`cctv-cell ${isOffline ? "is-offline" : "is-online"} ${highlighted ? "is-highlighted" : ""} ${frameState.kind === "error" && !frame ? "is-error" : ""} ${isLive ? "is-live" : ""}`}
+      className={`cctv-cell ${isOffline ? "is-offline" : "is-online"} ${highlighted ? "is-highlighted" : ""} ${frameState.kind === "error" && !frame ? "is-error" : ""} ${isRecent && !isOffline && frameState.kind !== "error" ? "is-live" : ""}`}
       onClick={onClick ? () => onClick(camera) : undefined}
       onKeyDown={(e) => {
         // Enter opens the full-size live view (CctvStreamModal, which runs a
         // real WebRTC stream). The modal handles its own close.
-        if (e.key === "Enter") onClick?.(camera);
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick?.(camera); }
       }}
       data-cam-id={camera.id}
       style={{
@@ -381,14 +382,13 @@ function CameraCell({ camera, tone, highlighted, onClick }: CellProps) {
          corner slug and the name strip — which would announce the name twice
          and leave the camera's state unsaid. Name it once, and say the state:
          which camera, is it up, and what is its asset code. */
-      aria-label={`${camera.name} — ${statusLabel(camera)} — ${camera.sourceId ?? camera.id} — open live view`}
+      aria-label={`${camera.name} — ${statusLabel(camera)} — ${camera.sourceId ?? camera.id} — ${frame ? frameLabel : "No received image"} — open live view`}
       title={`${camera.name} — click for live view · pulses on map`}
     >
       <div className="cctv-cell__viewport" ref={viewportRef}>
-        {isLive && (
+        {frame && (
           <div className="cctv-cell__live" aria-hidden="true">
-            <span className="cctv-cell__live-dot" />
-            LIVE
+            {frameLabel}
           </div>
         )}
         {frame && (

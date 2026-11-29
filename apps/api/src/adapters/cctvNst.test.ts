@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { fetchNstCctv, NST_CCTV_VENDOR, nstCctvCategory } from "./cctvNst.js";
 
 // All inside FEED_BBOX (lng 99.30–100.35, lat 7.80–9.45) — NST municipality
@@ -31,6 +31,7 @@ function mockUpstream(list: unknown, status: Record<string, string> | null = {})
 }
 
 describe("NST CCTV adapter (nstcctv.nakhoncity.org)", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
   it("exports the vendor tag for downstream consumers", () => {
     expect(NST_CCTV_VENDOR).toBe("nst-municipality");
   });
@@ -143,7 +144,7 @@ describe("NST CCTV adapter (nstcctv.nakhoncity.org)", () => {
     const feed = await fresh();
     const byId = Object.fromEntries(feed.features.map((c) => [c.sourceId, c.status]));
     expect(byId).toEqual({ TF001: "online", TF002: "offline", WL001: "unknown" });
-    expect(feed.meta.note).toBe("1/3 municipal cameras online");
+    expect(feed.meta.note).toContain("1/3 municipal cameras online");
     vi.restoreAllMocks();
   });
 
@@ -158,4 +159,107 @@ describe("NST CCTV adapter (nstcctv.nakhoncity.org)", () => {
     expect(feed.meta.note).toContain("status unavailable");
     vi.restoreAllMocks();
   });
+  it("refreshes status after one minute while retaining the inventory clock", async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date("2026-11-29T04:00:00Z");
+    vi.setSystemTime(startedAt);
+    vi.resetModules();
+    let status = "online";
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(url => Promise.resolve(
+      new Response(JSON.stringify(String(url).includes("/api/camera-status") ? { SC004: status } : [makeCam()]))
+    ));
+    const { fetchNstCctv: fresh } = await import("./cctvNst.js");
+    const first = await fresh();
+    expect(first.features[0]!.status).toBe("online");
+    vi.setSystemTime(startedAt.getTime() + 30_000);
+    status = "offline";
+    expect((await fresh()).features[0]!.status).toBe("online");
+    vi.setSystemTime(startedAt.getTime() + 61_000);
+    const refreshed = await fresh();
+    expect(refreshed.features[0]!.status).toBe("offline");
+    expect(refreshed.meta.fetchedAt).toBe(first.meta.fetchedAt);
+    expect(refreshed.meta.ageMinutes).toBe(1);
+    expect(refreshed.meta.fallbackTier).toBe("live");
+    expect(refreshed.meta.note).toContain("status checked 2026-11-29T04:01:01.000Z");
+    expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/cameras/public"))).toHaveLength(1);
+    expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/camera-status"))).toHaveLength(2);
+    expect(first.features[0]!.status).toBe("online");
+  });
+
+  it("replaces expired online status with unknown during failure and recovers after cooldown", async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date("2026-11-29T04:00:00Z");
+    vi.setSystemTime(startedAt);
+    vi.resetModules();
+    let failing = false;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(url => {
+      if (String(url).includes("/api/camera-status")) {
+        return Promise.resolve(failing ? new Response(null, { status: 502 }) : Response.json({ SC004: "online" }));
+      }
+      return Promise.resolve(Response.json([makeCam()]));
+    });
+    const { fetchNstCctv: fresh } = await import("./cctvNst.js");
+    const first = await fresh();
+    failing = true;
+    vi.setSystemTime(startedAt.getTime() + 61_000);
+    const unavailable = await fresh();
+    expect(unavailable.features[0]!.status).toBe("unknown");
+    expect(unavailable.meta.note).toContain("status unavailable");
+    expect(unavailable.meta.fetchedAt).toBe(first.meta.fetchedAt);
+    failing = false;
+    vi.setSystemTime(startedAt.getTime() + 90_000);
+    expect((await fresh()).features[0]!.status).toBe("unknown");
+    vi.setSystemTime(startedAt.getTime() + 122_000);
+    expect((await fresh()).features[0]!.status).toBe("online");
+    expect(spy.mock.calls.filter(([url]) => String(url).includes("/api/cameras/public"))).toHaveLength(1);
+  });
+
+  it("labels retained inventory as cached without renewing its clock when inventory refresh fails", async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date("2026-11-29T04:00:00Z");
+    vi.setSystemTime(startedAt);
+    vi.resetModules();
+    let inventoryFails = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(url => {
+      if (String(url).includes("/api/camera-status")) return Promise.resolve(Response.json({ SC004: "offline" }));
+      return Promise.resolve(inventoryFails ? new Response(null, { status: 502 }) : Response.json([makeCam()]));
+    });
+    const { fetchNstCctv: fresh } = await import("./cctvNst.js");
+    const first = await fresh();
+    inventoryFails = true;
+    vi.setSystemTime(startedAt.getTime() + 601_000);
+    const retained = await fresh();
+    expect(retained.meta.fallbackTier).toBe("cache");
+    expect(retained.meta.fetchedAt).toBe(first.meta.fetchedAt);
+    expect(retained.meta.ageMinutes).toBe(10);
+    expect(retained.features[0]!.status).toBe("offline");
+    expect(retained.meta.note).toContain("status checked 2026-11-29T04:10:01.000Z");
+  });
+
+  it("rejects status that expires while inventory refresh is waiting", async () => {
+    vi.useFakeTimers();
+    const startedAt = new Date("2026-11-29T04:00:00Z");
+    vi.setSystemTime(startedAt);
+    vi.resetModules();
+    let refreshInventory: ((response: Response) => void) | undefined;
+    let inventoryCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(url => {
+      if (String(url).includes("/api/camera-status")) return Promise.resolve(Response.json({ SC004: "online" }));
+      if (++inventoryCalls === 1) return Promise.resolve(Response.json([makeCam()]));
+      return new Promise<Response>(resolve => { refreshInventory = resolve; });
+    });
+    const { fetchNstCctv: fresh } = await import("./cctvNst.js");
+    await fresh();
+    vi.setSystemTime(startedAt.getTime() + 590_000);
+    await fresh(); // refresh status, while inventory is still cached
+    vi.setSystemTime(startedAt.getTime() + 601_000);
+    const pending = fresh();
+    await vi.waitFor(() => expect(refreshInventory).toBeDefined());
+    vi.setSystemTime(startedAt.getTime() + 651_000);
+    refreshInventory!(Response.json([makeCam()]));
+    const feed = await pending;
+    expect(feed.features[0]!.status).toBe("unknown");
+    expect(feed.meta.note).toContain("status unavailable");
+  });
+
 });
