@@ -19,7 +19,7 @@
     "google-trends-api": "^4.9.2",
     "hono": "^4.13.23",
     "pg": "^8.21.0",
-    "ws": "^8.22.0"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20251101.0",
