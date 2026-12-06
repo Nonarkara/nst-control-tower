@@ -122,15 +122,18 @@ export function listCvEvents(opts: CvQueryOptions = {}): CvDetectionEvent[] {
   const sinceMs = opts.since ? Date.parse(opts.since) : 0;
 
   const results: CvDetectionEvent[] = [];
-  // Iterate newest-first
-  for (let i = ring.length - 1; i >= 0 && results.length < limit; i--) {
+  // Start with the latest arrivals so a stable sort breaks equal timestamps
+  // in favor of the most recently received event.
+  for (let i = ring.length - 1; i >= 0; i--) {
     const e = ring[i];
     if (opts.cameraId && e.cameraId !== opts.cameraId) continue;
     if (sinceMs && Date.parse(e.timestamp) < sinceMs) continue; // arrival order need not match observation time
     if (opts.cls && !e.detections.some((d) => d.class === opts.cls)) continue;
     results.push(e);
   }
-  return results;
+  if (limit <= 0 || Number.isNaN(limit)) return [];
+  results.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  return results.slice(0, limit);
 }
 
 export function getLatestByCameraId(cameraId: string): CvDetectionEvent | undefined {
