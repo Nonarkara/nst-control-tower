@@ -93,7 +93,7 @@ describe("neither adapter fabricates the level", () => {
       const src = readFileSync(new URL(f, import.meta.url), "utf8");
       // The guard must be exact: `?? 3` is the defect in any spelling.
       expect(src).not.toMatch(/Math\.round\(raw \?\? 3\)/);
-      expect(src).toMatch(/if \(raw == null \|\| !Number\.isFinite\(raw\)\) return null;/);
+      expect(src).toMatch(/if \(raw == null \|\| !Number\.isInteger\(raw\)\) return null;/);
     });
   }
 });

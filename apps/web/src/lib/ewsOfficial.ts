@@ -1,4 +1,4 @@
-import { isCurrentObservation, type EwsStation } from "@nst/shared";
+import { hasDwrClassification, isCurrentObservation, type EwsStation } from "@nst/shared";
 import { SOIL_PRIMED } from "./sensorInsights";
 
 /**
@@ -46,6 +46,7 @@ export const EWS_TIER_EN: Record<EwsTier, string> = {
 export interface EwsAlertState {
   /** Stations the feed actually reported. Zero means the source could not be read. */
   checked: number;
+  recentReports?: number;
   /** Stations the authority has raised above normal, highest tier first. */
   alerting: EwsStation[];
   maxTier: EwsTier;
@@ -58,9 +59,10 @@ export interface EwsAlertState {
  * and the two must never be printed the same way.
  */
 export function ewsAlertState(stations: readonly EwsStation[] | undefined | null, now = Date.now()): EwsAlertState {
-  const list = (stations ?? []).filter(s => !s.stale && isCurrentObservation(s.observedAt, now));
+  const recent = (stations ?? []).filter(s => !s.stale && isCurrentObservation(s.observedAt, now));
+  const list = recent.filter(hasDwrClassification);
   const alerting = list.filter(s => s.status >= 1 && s.status <= 3).sort((a, b) => b.status - a.status);
-  return { checked: list.length, alerting, maxTier: (alerting[0]?.status ?? 0) as EwsTier };
+  return { checked: list.length, recentReports: recent.length, alerting, maxTier: (alerting[0]?.status ?? 0) as EwsTier };
 }
 
 /**
@@ -75,7 +77,7 @@ export function ewsStatusLine(
   options: { fromSnapshot?: boolean } = {},
 ): string {
   if (state.checked === 0) {
-    return "ยังยืนยันสถานะเตือน DWR ไม่ได้ — แหล่งข้อมูลไม่ตอบ (ไม่ใช่การไม่มีประกาศ)";
+    return state.recentReports ? "ยังยืนยันสถานะเตือน DWR ไม่ได้ — รายงานล่าสุดไม่มีสถานะที่ใช้ได้" : "ยังยืนยันสถานะเตือน DWR ไม่ได้ — ไม่มีรายงานล่าสุด (ไม่ใช่การไม่มีประกาศ)";
   }
   const snapshot = options.fromSnapshot ? " · จากสแนปช็อตล่าสุด ไม่ใช่ข้อมูลสด" : "";
   if (state.maxTier >= 1) {
@@ -90,7 +92,7 @@ export function ewsStatusLineEn(
   options: { fromSnapshot?: boolean } = {},
 ): string {
   if (state.checked === 0) {
-    return "DWR warning state cannot be confirmed — the source did not answer (this is not the same as no warning being in force)";
+    return state.recentReports ? "DWR warning state cannot be confirmed — recent reports lack a usable classification" : "DWR warning state cannot be confirmed — no recent station reports";
   }
   const snapshot = options.fromSnapshot ? ", from the last-good snapshot rather than live" : "";
   if (state.maxTier >= 1) {

@@ -1,3 +1,4 @@
+import { hasDwrClassification, hasRainReading, hasRiverReading } from "@nst/shared";
 import { assessFloodFeed } from "./lib/floodReadiness.js";
 import { withinOperationsDeadline } from "./adapters/floodOperations.js";
 import { fetchFloodOperations } from "./adapters/floodOperations.js";
@@ -234,9 +235,9 @@ app.get("/api/health", (c) =>
 app.get("/api/health/flood-readiness", async (c) => {
   c.header("Cache-Control", "no-store");
   const probes = await Promise.allSettled([
-    withinOperationsDeadline(probeWaterGauges().then(f => assessFloodFeed(f, g => Number.isFinite(g.levelMsl) || Number.isFinite(g.situationLevel))), 22_000),
-    withinOperationsDeadline(probeRainfall().then(f => assessFloodFeed(f, r => Number.isFinite(r.rain24h) || Number.isFinite(r.rain1h))), 22_000),
-    withinOperationsDeadline(probeEwsStations().then(f => assessFloodFeed(f, e => !e.stale && Number.isInteger(e.status) && e.status >= 0 && e.status <= 3)), 22_000),
+    withinOperationsDeadline(probeWaterGauges().then(f => assessFloodFeed(f, hasRiverReading)), 22_000),
+    withinOperationsDeadline(probeRainfall().then(f => assessFloodFeed(f, hasRainReading)), 22_000),
+    withinOperationsDeadline(probeEwsStations().then(f => assessFloodFeed(f, e => !e.stale && hasDwrClassification(e))), 22_000),
   ]);
   const feeds = Object.fromEntries(probes.map((probe, i) => {
     const name = ["water", "rain", "ews"][i];

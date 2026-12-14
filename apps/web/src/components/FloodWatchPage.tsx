@@ -1,6 +1,8 @@
 import { freshTimestamp } from "../lib/floodFreshness";
 import { FLOOD_BULLETIN } from "../lib/floodBulletin";
 import { useEffect, useState } from "react";
+import { floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading } from "@nst/shared";
+import { FloodSourceDetails } from "./FloodSourceDetails";
 import type { EwsStation, FloodOperations, RainfallStation, WaterGauge } from "@nst/shared";
 import { API_BASE } from "../lib/apiBase";
 import { useFeed } from "../hooks/useFeed";
@@ -80,6 +82,12 @@ export default function FloodWatchPage() {
   const [copy, setCopy] = useState("");
   useEffect(() => { document.documentElement.lang = "th"; document.title = "เฝ้าระวังน้ำท่วม นครศรีธรรมราช | NST"; const id = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(id); }, []);
   const data = feed.data[0];
+  const retainedBriefing = feed.retained || (data && !freshTimestamp(data.generatedAt, now, 120_000));
+  const floodSources = {
+    river: floodSourceCoverage(data?.gauges ?? [], hasRiverReading, data?.waterMeta.fallbackTier === "live" && retainedBriefing ? "cache" : data?.waterMeta.fallbackTier ?? feed.fallbackTier, data?.waterMeta.excludedStationCount, data?.waterMeta.note),
+    rain: floodSourceCoverage(data?.rain ?? [], hasRainReading, data?.rainMeta.fallbackTier === "live" && retainedBriefing ? "cache" : data?.rainMeta.fallbackTier ?? feed.fallbackTier, data?.rainMeta.excludedStationCount, data?.rainMeta.note),
+    official: floodSourceCoverage(ewsFeed.data, hasDwrClassification, ewsFeed.fallbackTier, ewsFeed.excludedStationCount, ewsFeed.note),
+  };
   const { gauges, rain, freshWater, freshRain, near, staleWater, staleRain } = selectForBriefing(data?.gauges ?? [], data?.rain ?? [], now);
   const stale = !data || !freshWater.length || !freshRain.length || !freshTimestamp(data.generatedAt, now, 15 * 60_000) || !!feed.error || data.waterMeta.fallbackTier !== "live" || data.rainMeta.fallbackTier !== "live";
   const modelOld = !freshTimestamp(data?.weatherFetchedAt, now, 30 * 60_000);
@@ -98,8 +106,9 @@ export default function FloodWatchPage() {
   const ewsAtLevel = ewsRows.filter(r => r.current && r.margin <= 0);
   const ewsOld = ewsRows.filter(r => !r.current);
   const ewsSoil = ewsSoilState(ewsFeed.data, 3, now);
-  const ewsStatus = ewsStatusLine(ewsAlert, { fromSnapshot: ewsFeed.fallbackTier === "cache" });
-  const ewsStatusEn = ewsStatusLineEn(ewsAlert, { fromSnapshot: ewsFeed.fallbackTier === "cache" });
+  const ewsFromSnapshot = ewsFeed.retained || ewsFeed.fallbackTier === "cache";
+  const ewsStatus = ewsStatusLine(ewsAlert, { fromSnapshot: ewsFromSnapshot });
+  const ewsStatusEn = ewsStatusLineEn(ewsAlert, { fromSnapshot: ewsFromSnapshot });
   const nearStatus = currentNear.length
     ? `${currentNear.length} สถานีใกล้/ถึงตลิ่ง: ให้ตรวจยืนยันต่อเนื่อง`
     : historicalNear
@@ -119,6 +128,7 @@ export default function FloodWatchPage() {
       <button type="button" aria-pressed={!english} onClick={() => setEnglish(false)}>รายละเอียดภาษาไทย</button>
       <button type="button" aria-pressed={english} onClick={() => setEnglish(true)}>English summary</button>
     </div>
+    <FloodSourceDetails sources={floodSources} now={now} thai={!english} />
     {english && <section lang="en" aria-label="English operational summary">
       <h2>Water, rain and the next action</h2>
       <p><strong>{currentNear.length
@@ -184,7 +194,7 @@ export default function FloodWatchPage() {
       <section><h2>ดินรับฝนมาแล้วแค่ไหน</h2>{ewsSoil.measured > 0 ? <p><b>วัดจริงจาก DWR:</b> ความชื้นดิน {ewsSoil.measured} สถานี · {ewsSoil.primed} สถานีอยู่ที่หรือเกิน {SOIL_PRIMED}% (ดินอิ่มตัว เกณฑ์เดียวกับแผนที่) · สูงสุด {ewsSoil.wettest[0]?.name} {Math.round(ewsSoil.wettest[0]?.soilMoisture ?? 0)}%</p> : <p className="flood-watch-gap">ไม่มีค่าความชื้นดินที่วัดจริงจาก DWR ในรอบนี้ — ดัชนีด้านล่างเป็นตัวแทน ไม่ใช่ค่าที่วัด</p>}<p><b>ดัชนีฝนก่อนหน้า (ตัวแทน):</b> {data?.context.wetness ? `FloodDash จัดดัชนีฝนก่อนหน้าเป็น ${data.context.wetness.band} (API ${data.context.wetness.api}) ณ ${date(data.context.wetness.asOf)}` : "ดัชนีฝนก่อนหน้าขาดข้อมูล"}</p><p>ดัชนีเป็นตัวแทนจากประวัติฝน ไม่ใช่ค่าความชื้นดินจากเครื่องวัด และห้ามนำฝนสะสม 24 ชม. หลายชุดมาบวกซ้ำ</p>{data?.context.rainTrend && <p>ค่าเฉลี่ยรายสถานีสัปดาห์นี้เทียบก่อนหน้า {data.context.rainTrend.ratio == null ? "—" : `${data.context.rainTrend.ratio} เท่า`} · {data.context.rainTrend.band} · ค่าเฉลี่ยจังหวัดไม่แทนฝนต้นน้ำแต่ละจุด</p>}</section>
       <section><h2>ทะเลและปลายน้ำ 12 ชั่วโมง</h2>{data?.tide ? <p>แบบจำลองระดับทะเลสูงสุด {metres(data.tide.peakMslM)} ม. MSL เวลา {date(data.tide.peakAt)} · เป็นระดับทะเลแบบจำลองที่จุดชายฝั่ง ไม่ใช่ระดับน้ำที่คลองหรือสถานี PTTEP3 และไม่บวกกับค่ามาตรวัดคลองตรง ๆ</p> : <p>ไม่มีแบบจำลองทะเลที่ครบพอ — ตรวจสถานีชายฝั่ง/ประตูน้ำจริง</p>}</section>
       <section id="duty-actions" tabIndex={-1}><h2>ประกาศราชการ / เวรคืนนี้</h2><p><b>{FLOOD_BULLETIN.title}</b> ออก {date(FLOOD_BULLETIN.issuedAt)}</p><p>{FLOOD_BULLETIN.summary}</p><p className={now >= Date.parse(FLOOD_BULLETIN.recheckAt) ? "flood-watch-gap" : ""}>{now >= Date.parse(FLOOD_BULLETIN.recheckAt) ? "ถึงรอบประกาศใหม่แล้ว: ข้อความข้างต้นเป็นข้อมูลอ้างอิงเก่า ต้องอ่านประกาศล่าสุด" : `ตรวจประกาศรอบใหม่ ${date(FLOOD_BULLETIN.recheckAt)} — หน้าเว็บนี้ไม่ได้ต่ออายุประกาศให้เอง`}</p><a href="https://www.tmd.go.th/warning-and-events/warning-storm" target="_blank" rel="noreferrer">อ่านประกาศล่าสุดจากกรมอุตุนิยมวิทยา</a><p>ดึงพยากรณ์ TMD ผ่าน FloodDash เมื่อ: {date(data?.context.tmd?.fetchedAt)}</p>{data?.context.tmd?.days.slice(0, 2).map(d => <p key={d.date}>{d.date}: {d.cond_th} · พื้นที่มีฝน {d.rain_pct ?? "—"}% (ไม่ใช่โอกาสน้ำท่วม)</p>)}<ul><li>จัดคนติดตามต้นน้ำ–คลองเมือง–ปากนครเป็นวงรอบ</li><li>ถ้าระดับถึง/เกินตลิ่ง หรือเพิ่มเร็ว ให้ผู้มีอำนาจตรวจยืนยันและตัดสินใจตามแผนท้องถิ่น</li><li>ตรวจเครื่องสูบ ทางระบาย จุดอุดตัน ไฟฟ้าสำรอง และเส้นทางช่วยกลุ่มเปราะบาง</li><li>ภาพมืด/ข้อมูลขาด: โทรยืนยันเจ้าหน้าที่ประจำจุด ไม่ตีความว่าปลอดภัย</li></ul><p>ปภ. <b>1784</b> · อต. <b>1182</b><br />การสั่งการเป็นหน้าที่ของ ปภ./อปท. ไม่ใช่ CV</p></section>
-      <section className="flood-watch-gaps"><h2>ช่องว่างข้อมูลที่ต้องรู้</h2><ul>{[...(data?.gaps ?? []), ...(feed.error ? [feed.error] : [])].map((g, i) => <li key={i}>{g}</li>)}</ul><p>สถานีน้ำที่เก่ากว่า 90 นาที {Math.max(0, (data?.gauges.length ?? 0) - freshWater.length)} · สถานีฝน {Math.max(0, (data?.rain.length ?? 0) - freshRain.length)} · การรีเฟรชหน้าไม่ทำให้เวลาสังเกตใหม่ขึ้น</p><p>กล้องกลุ่มน้ำ {data?.cameraCounts.online ?? 0} ออนไลน์ / {data?.cameraCounts.total ?? 0} ทั้งหมด · ออนไลน์ไม่ได้แปลว่าภาพอ่านได้</p><p>แหล่ง: HII ThaiWater ผ่าน FloodDash; ประวัติฝน/ดัชนี FloodDash; TMD ผ่าน FloodDash; แบบจำลอง Open-Meteo/Marine · สถานะและเวลาแยกตามแหล่ง</p></section>
+      <section className="flood-watch-gaps"><h2>ช่องว่างข้อมูลที่ต้องรู้</h2><ul>{[...(data?.gaps ?? []), ...(feed.error ? [feed.error] : [])].map((g, i) => <li key={i}>{g}</li>)}</ul><p>สถานีน้ำที่เก่ากว่า 90 นาที {Math.max(0, (data?.gauges.length ?? 0) - freshWater.length)} · สถานีฝน {Math.max(0, (data?.rain.length ?? 0) - freshRain.length)} · การรีเฟรชหน้าไม่ทำให้เวลาสังเกตใหม่ขึ้น</p><p>กล้องกลุ่มน้ำ {data?.cameraCounts.online ?? 0} ออนไลน์ / {data?.cameraCounts.total ?? 0} ทั้งหมด · ออนไลน์ไม่ได้แปลว่าภาพอ่านได้</p><p>แหล่ง: {data?.waterMeta.source ?? "HII ThaiWater"} (น้ำ); {data?.rainMeta.source ?? "HII ThaiWater"} (ฝน); ประวัติฝน/ดัชนี FloodDash; TMD ผ่าน FloodDash; แบบจำลอง Open-Meteo/Marine · สถานะและเวลาแยกตามแหล่ง</p></section>
     </aside></div>
     <footer>บันทึกสถานการณ์สำหรับเจ้าหน้าที่ — ส่งลิงก์นี้ได้ ข้อมูลเปลี่ยนตามเวลา กรุณาระบุเวลาบันทึกเมื่อส่งต่อ · <a href="/briefings/NST-Mayor-Flood-Brief-2026-10-20.pdf">PDF สำหรับนายกฯ — ภาพรวม ณ 20 ต.ค. 2569 เวลา 21:11 (ไม่ใช่ข้อมูลสด)</a> · <a href="https://nakhonsithammarat.thaiwater.net/wl">ตรวจสอบ HII ต้นทาง</a></footer>
   </main>;

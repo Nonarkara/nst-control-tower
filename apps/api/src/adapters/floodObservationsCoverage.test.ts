@@ -45,3 +45,47 @@ it("does not invent missing stations when every relayed row is usable", async ()
   expect(part.coverageIncomplete).toBe(false);
   expect(part.th).not.toContain("สถานีไม่มีข้อมูลที่ใช้ได้");
 });
+
+it("recovers direct river observations during relay loss without promoting a malformed rain response", async () => {
+  vi.mocked(fetchRelay).mockRejectedValueOnce(new Error("relay offline"));
+  const fetch = vi.fn(async (url: string) => Response.json({
+    data: url.includes("/waterlevel?") ? [{
+      id: 1, waterlevel_msl: 1, situation_level: 2.9, waterlevel_datetime: observation,
+      station: { tele_station_lat: 8.43, tele_station_long: 99.96 },
+    }] : [null],
+  }));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const feeds = await fetchFloodObservations();
+    expect(feeds.water.meta).toMatchObject({ source: "thaiwater-waterlevel", fallbackTier: "live" });
+    expect(feeds.water.features[0]).toMatchObject({ observedAt: observation, situationLevel: null });
+    expect(feeds.rain).toMatchObject({ features: [], meta: { fallbackTier: "unavailable" } });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("keeps relayed river evidence during rain failure and returns to the relay after recovery", async () => {
+  vi.mocked(fetchRelay)
+    .mockResolvedValueOnce({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, relayFromCache: true, water: [water], rain: [] })
+    .mockResolvedValueOnce({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, water: [water], rain: [rain] });
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ThaiWater unavailable"); }));
+  try {
+    const partial = await fetchFloodObservations();
+    expect(partial.water.meta).toMatchObject({ fetchedAt, fallbackTier: "cache" });
+    expect(partial.water.features[0].observedAt).toBe(observation);
+    expect(partial.rain.meta.fallbackTier).toBe("unavailable");
+    const recovered = await fetchFloodObservations();
+    expect(recovered.rain.meta.fallbackTier).toBe("live");
+    expect(recovered.rain.features[0].observedAt).toBe(observation);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("reports both sources unavailable when the relay and both direct requests fail", async () => {
+  vi.mocked(fetchRelay).mockRejectedValueOnce(new Error("relay offline"));
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ThaiWater offline"); }));
+  try {
+    const feeds = await fetchFloodObservations();
+    expect(feeds.water).toMatchObject({ features: [], meta: { fallbackTier: "unavailable" } });
+    expect(feeds.rain).toMatchObject({ features: [], meta: { fallbackTier: "unavailable" } });
+  } finally { vi.unstubAllGlobals(); }
+});

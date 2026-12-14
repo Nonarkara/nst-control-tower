@@ -59,7 +59,8 @@ describe("DWR snapshots across cold workers",()=>{
   vi.useFakeTimers();vi.setSystemTime(new Date("2026-11-06T08:00:00Z"));
   vi.resetModules();const {probeEwsStations,DWR_SNAPSHOT_KEY}=await import("./dwrEws");
   const c=cachesFor(DWR_SNAPSHOT_KEY,snapshot);vi.stubGlobal("caches",c);
-  vi.stubGlobal("fetch",vi.fn(async()=>Response.json([{stn:"TEST",province:"นครศรีธรรมราช",latitude:"8.4",longitude:"99.9",date:"06/11/69 09:30 น.",status:"3"}])));
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json([{stn:"TEST",province:"นครศรีธรรมราช",latitude:"8.4",longitude:"99.9",date:"06/11/69 09:30 น.",status:"3"},
+    {stn:"CURRENT",province:"นครศรีธรรมราช",latitude:"8.4",longitude:"99.9",date:"06/11/69 14:30 น.",status:"0"}])));
   const feed=await probeEwsStations();const saved=c.store.get(DWR_SNAPSHOT_KEY)!;
   expect(feed.features[0].stale).toBe(true); // recent retrieval cannot revive an old observation
   expect(saved.headers.get("cache-control")).toBe("public, max-age=21600");
@@ -79,4 +80,18 @@ describe("DWR snapshots across cold workers",()=>{
   const work:Promise<unknown>[]=[];const feed=await withCacheLifetime(p=>{work.push(p);},()=>fetchEwsStations());await Promise.all(work);
   expect(feed.features[0].status).toBe(3);expect(feed.meta.fallbackTier).toBe("cache");expect((await c.store.get(DWR_SNAPSHOT_KEY)!.clone().json() as typeof snapshot).meta.fetchedAt).toBe(stamp);
  });
+});
+
+it("a recent report with malformed status cannot overwrite the last known DWR warning", async () => {
+  vi.resetModules();
+  const { probeEwsStations, DWR_SNAPSHOT_KEY } = await import("./dwrEws");
+  const cache = cachesFor(DWR_SNAPSHOT_KEY, snapshot);
+  vi.stubGlobal("caches", cache);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([{
+    stn: "INVALID", province: "นครศรีธรรมราช", latitude: "8.4", longitude: "99.9",
+    date: "06/11/69 09:30 น.", status: "2oops",
+  }])));
+  const result = await probeEwsStations();
+  expect(result.features[0]).toMatchObject({ statusKnown: false });
+  expect(await cache.store.get(DWR_SNAPSHOT_KEY)!.clone().json()).toEqual(snapshot);
 });

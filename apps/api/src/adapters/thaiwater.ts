@@ -9,7 +9,7 @@
  * fetchRainfall: 130 rainfall telemetry stations, 1h and 24h accumulations.
  */
 
-import type { NormalizedFeed, WaterGauge, RainfallStation } from "@nst/shared";
+import { hasRainReading, hasRiverReading, isCurrentObservation, type NormalizedFeed, type RainfallStation, type WaterGauge } from "@nst/shared";
 import { cacheAgeMinutes, cachedWithStale as cached } from "../lib/cache.js";
 import { ageOperationalFeed } from "../lib/operationalFeed.js";
 import { recordGaugeSample } from "../lib/gaugeHistory.js";
@@ -149,8 +149,8 @@ export function signedDiffFromBank(
  * on the direct path and drought on the relay.
  */
 function situation(raw: number | null | undefined): WaterGauge["situationLevel"] {
-  if (raw == null || !Number.isFinite(raw)) return null;
-  const s = Math.round(raw);
+  if (raw == null || !Number.isInteger(raw)) return null;
+  const s = raw;
   return s >= 1 && s <= 5 ? (s as 1 | 2 | 3 | 4 | 5) : null;
 }
 
@@ -178,14 +178,17 @@ export function __resetDirectBreaker(): void { directDownUntil = 0; }
 
 // ---- fetchWaterGauges ----
 
-const computeWaterGauges = async (direct = false): Promise<NormalizedFeed<WaterGauge>> => {
+type WaterSourceMode = "display" | "probe" | "direct-only";
+
+const computeWaterGauges = async (mode: WaterSourceMode = "display"): Promise<NormalizedFeed<WaterGauge>> => {
     const fetchedAt = new Date().toISOString();
 
     // fetchJsonOrThrow throws on non-OK / network / DNS failure. On a cold start
     // (no stale cache), cachedWithStale re-throws, so catch here to return a calm
     // unavailable feed instead of a 500 through safeFeed.
     let resp: TWResponse<TWWaterLevelEntry[]> | null = null;
-    if (!directThaiWaterAllowed()) return gaugesViaRelay(direct);
+    const fallback = () => mode === "direct-only" ? relayDown<WaterGauge>("River gauges", "thaiwater-waterlevel", true) : gaugesViaRelay(mode === "probe");
+    if (mode !== "direct-only" && !directThaiWaterAllowed()) return fallback();
     try {
       resp = await fetchJsonOrThrow<TWResponse<TWWaterLevelEntry[]>>(
         `${BASE}/waterlevel?province_code=${PROVINCE}`, undefined, DIRECT_TIMEOUT_MS
@@ -193,9 +196,9 @@ const computeWaterGauges = async (direct = false): Promise<NormalizedFeed<WaterG
       directThaiWaterWorked();
     } catch {
       directThaiWaterFailed();
-      return gaugesViaRelay(direct);
+      return fallback();
     }
-    const raw: TWWaterLevelEntry[] = resp?.data ?? [];
+    const raw: TWWaterLevelEntry[] = Array.isArray(resp?.data) ? resp.data.filter(row => row && typeof row === "object") : [];
 
     const placed: WaterGauge[] = raw.map((entry) => {
       const s = entry.station;
@@ -226,6 +229,7 @@ const computeWaterGauges = async (direct = false): Promise<NormalizedFeed<WaterG
       };
     }).filter((g) => g.lat !== 0 && g.lng !== 0);
     const { live: features, silent } = dropSilent(placed, Date.parse(fetchedAt));
+    if (!features.some(row => isCurrentObservation(row.observedAt) && hasRiverReading(row))) return fallback();
 
     // Feed the rise-rate ring (keyed by station code when present — stable
     // across feed reloads, unlike the reading id).
@@ -246,6 +250,7 @@ const computeWaterGauges = async (direct = false): Promise<NormalizedFeed<WaterG
       features,
       meta: {
         source: "thaiwater-waterlevel",
+        excludedStationCount: raw.length - features.length,
         fetchedAt,
         ageMinutes: cacheAgeMinutes(fetchedAt),
         fallbackTier: features.length > 0 ? "live" : "unavailable",
@@ -309,19 +314,20 @@ export async function fetchWaterGauges(): Promise<NormalizedFeed<WaterGauge>> {
  * origin is a failed probe, and the caller says so.
  */
 export async function probeWaterGauges(): Promise<NormalizedFeed<WaterGauge>> {
-  return trueAge(await computeWaterGauges(true));
+  return trueAge(await computeWaterGauges("probe"));
 }
 
 // ---- fetchRainfall ----
 
-const computeRainfall = async (direct = false): Promise<NormalizedFeed<RainfallStation>> => {
+const computeRainfall = async (mode: WaterSourceMode = "display"): Promise<NormalizedFeed<RainfallStation>> => {
     const fetchedAt = new Date().toISOString();
 
     // fetchJsonOrThrow throws on non-OK / network / DNS failure. On a cold start
     // (no stale cache), cachedWithStale re-throws, so catch here to return a calm
     // unavailable feed instead of a 500 through safeFeed.
     let resp: TWResponse<TWRainEntry[]> | null = null;
-    if (!directThaiWaterAllowed()) return rainViaRelay(direct);
+    const fallback = () => mode === "direct-only" ? relayDown<RainfallStation>("Rain gauges", "thaiwater-rain", true) : rainViaRelay(mode === "probe");
+    if (mode !== "direct-only" && !directThaiWaterAllowed()) return fallback();
     try {
       resp = await fetchJsonOrThrow<TWResponse<TWRainEntry[]>>(
         `${BASE}/rain_24h?province_code=${PROVINCE}`, undefined, DIRECT_TIMEOUT_MS
@@ -329,9 +335,9 @@ const computeRainfall = async (direct = false): Promise<NormalizedFeed<RainfallS
       directThaiWaterWorked();
     } catch {
       directThaiWaterFailed();
-      return rainViaRelay(direct);
+      return fallback();
     }
-    const raw: TWRainEntry[] = resp?.data ?? [];
+    const raw: TWRainEntry[] = Array.isArray(resp?.data) ? resp.data.filter(row => row && typeof row === "object") : [];
 
     const placedRain: RainfallStation[] = raw
       .map((entry) => {
@@ -353,6 +359,7 @@ const computeRainfall = async (direct = false): Promise<NormalizedFeed<RainfallS
       })
       .filter((r) => r.lat !== 0 && r.lng !== 0);
     const { live: features, silent } = dropSilent(placedRain, Date.parse(fetchedAt));
+    if (!features.some(row => isCurrentObservation(row.observedAt) && hasRainReading(row))) return fallback();
 
     // Sort by highest 24h rain first
     features.sort((a, b) => (b.rain24h ?? 0) - (a.rain24h ?? 0));
@@ -361,6 +368,7 @@ const computeRainfall = async (direct = false): Promise<NormalizedFeed<RainfallS
       features,
       meta: {
         source: "thaiwater-rain",
+        excludedStationCount: raw.length - features.length,
         fetchedAt,
         ageMinutes: cacheAgeMinutes(fetchedAt),
         fallbackTier: features.length > 0 ? "live" : "unavailable",
@@ -383,7 +391,7 @@ export async function fetchRainfall(): Promise<NormalizedFeed<RainfallStation>> 
 
 /** An active probe for the rain feed — see {@link probeWaterGauges}. */
 export async function probeRainfall(): Promise<NormalizedFeed<RainfallStation>> {
-  return trueAge(await computeRainfall(true));
+  return trueAge(await computeRainfall("probe"));
 }
 
 // ---- sensor honesty + FloodDash relay ----
@@ -404,7 +412,12 @@ export function dropSilent<T extends { observedAt: string }>(rows: T[], nowMs: n
  * Cold start with no snapshot to fall back on. Name the failure precisely —
  * never an empty list that reads as "nothing is happening".
  */
-function relayDown<T>(kind: string, source: string): NormalizedFeed<T> {
+export const fetchDirectWaterGauges = () => computeWaterGauges("direct-only")
+  .catch(() => relayDown<WaterGauge>("River gauges", "thaiwater-waterlevel", true));
+export const fetchDirectRainfall = () => computeRainfall("direct-only")
+  .catch(() => relayDown<RainfallStation>("Rain gauges", "thaiwater-rain", true));
+
+function relayDown<T>(kind: string, source: string, directOnly = false): NormalizedFeed<T> {
   return {
     features: [],
     meta: {
@@ -412,7 +425,7 @@ function relayDown<T>(kind: string, source: string): NormalizedFeed<T> {
       fetchedAt: new Date().toISOString(),
       ageMinutes: 0,
       fallbackTier: "unavailable",
-      note: `${kind} unavailable: HII ThaiWater is unreachable from Cloudflare and the FloodDash relay also failed. Retries automatically.`,
+      note: directOnly ? "No usable current observations from direct ThaiWater." : `${kind} unavailable: HII ThaiWater is unreachable from Cloudflare and the FloodDash relay also failed. Retries automatically.`,
     },
   };
 }
@@ -421,13 +434,14 @@ async function gaugesViaRelay(direct = false): Promise<NormalizedFeed<WaterGauge
   try {
     const relay = direct ? await fetchRelayDirect() : await fetchRelay();
     const { gauges, silent } = mapRelayWater(relay.water);
-    if (!gauges.length) throw new Error("No reporting river stations in relay snapshot");
+    if (!gauges.some(row => isCurrentObservation(row.observedAt) && hasRiverReading(row))) throw new Error("No reporting river stations in relay snapshot");
     for (const g of gauges) recordGaugeSample(g.stationCode ?? g.id, g.observedAt, g.levelMsl);
     gauges.sort((a, b) => (b.situationLevel ?? 0) - (a.situationLevel ?? 0) || a.name.localeCompare(b.name));
     return {
       features: gauges,
       meta: {
         source: "thaiwater-waterlevel via flooddash",
+        excludedStationCount: relay.water.length - gauges.length,
         ...relaySnapshotMeta(relay),
         note: `${RELAY_SOURCE_NOTE}${relay.relayFromCache ? " · last-good snapshot; refreshing — not live" : ""} · ${gauges.length} reporting · ${silent} silent >${SILENT_AFTER_H} h not shown`,
       },
@@ -443,12 +457,13 @@ async function rainViaRelay(direct = false): Promise<NormalizedFeed<RainfallStat
   try {
     const relay = direct ? await fetchRelayDirect() : await fetchRelay();
     const { stations, silent } = mapRelayRain(relay.rain);
-    if (!stations.length) throw new Error("No reporting rain stations in relay snapshot");
+    if (!stations.some(row => isCurrentObservation(row.observedAt) && hasRainReading(row))) throw new Error("No reporting rain stations in relay snapshot");
     stations.sort((a, b) => (b.rain24h ?? 0) - (a.rain24h ?? 0));
     return {
       features: stations,
       meta: {
         source: "thaiwater-rain via flooddash",
+        excludedStationCount: relay.rain.length - stations.length,
         ...relaySnapshotMeta(relay),
         note: `${RELAY_SOURCE_NOTE}${relay.relayFromCache ? " · last-good snapshot; refreshing — not live" : ""} · ${stations.length} reporting · ${silent} silent >${SILENT_AFTER_H} h not shown`,
       },

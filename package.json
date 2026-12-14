@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "pnpm --parallel -r dev",
+    "dev": "node scripts/dev.mjs",
     "dev:web": "pnpm --filter @nst/web dev",
     "dev:api": "pnpm --filter @nst/api dev",
     "build": "pnpm -r build",

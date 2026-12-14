@@ -14,8 +14,9 @@
  * gain9999/thaiwater skill collection.
  */
 
-import { isCurrentObservation, type NormalizedFeed, type EwsStation } from "@nst/shared";
+import { hasDwrClassification, isCurrentObservation, type NormalizedFeed, type EwsStation } from "@nst/shared";
 import { cacheAgeMinutes, finishBackgroundWork, cachedWithStale as cached } from "../lib/cache.js";
+import { floodSnapshotCache } from "../lib/floodSnapshotCache.js";
 import { ageOperationalFeed } from "../lib/operationalFeed.js";
 import { fetchJsonOrThrow } from "./common.js";
 
@@ -115,24 +116,12 @@ export function parseDwrDate(raw: string | null | undefined): string | null {
 /** A station whose last report is older than this is not current evidence. */
 export const EWS_STALE_AFTER_H = 6;
 
-function status(raw: number | string | null | undefined): EwsStation["status"] {
-  // Upstream DWR status values observed in the live response:
-  //   "0"  = NORMAL (no alert) — most populated state, ~1081 / 2275 stations
-  //   "1"  = WATCH — ~20 stations
-  //   "2"  = PREPARE — ~16 stations
-  //   "3"  = CRITICAL — ~24 stations
-  //   "9"  = reporting normally, no alert — ~1,129 stations; every one has a
-  //          current (2569) timestamp and ~83% show rain in the last 12 h
-  //          (checked 2026-09-19). It is NOT a severity: mapping it to
-  //          critical once put 159 NST villages into "move now" while every
-  //          gauge was below bank. Note "0" is the tier that hides dead
-  //          stations (timestamps back to 2556) — see `stale` below.
-  // Be strict: only 1 / 2 / 3 carry severity. Everything else → 0.
-  const s = Math.round(typeof raw === "string" ? parseFloat(raw) : (raw ?? 0));
-  if (s === 3) return 3;
-  if (s === 2) return 2;
-  if (s === 1) return 1;
-  return 0;
+function status(raw: number | string | null | undefined): EwsStation["status"] | null {
+  const value = typeof raw === "string" && /^[0-39]$/.test(raw.trim()) ? Number(raw) : raw;
+  // DWR uses 9 for reporting with no declared alert.
+  if (value === 0 || value === 9) return 0;
+  if (value === 1 || value === 2 || value === 3) return value;
+  return null;
 }
 
 /** Retain last-good evidence for up to six hours while DWR is down.
@@ -202,7 +191,10 @@ async function readEwsSnapshot(
       const feed = (await dwrCacheDeadline(hit.json(), SNAPSHOT_READ_MS)) as NormalizedFeed<EwsStation>;
       const age = Date.now() - Date.parse(feed.meta?.fetchedAt ?? "");
       if (Array.isArray(feed.features) && feed.features.length && feed.meta?.source === "dwr-ews" && Number.isFinite(age) && age >= -5*60_000 && age <= STALE_SERVE_S*1000) {
-        return { kind: "hit", feed, age };
+        // Older snapshots cannot distinguish a real status 0 from a coerced value.
+        const features = feed.features.map(row => row.status === 0 && row.statusKnown == null
+          ? { ...row, statusKnown: false } : row);
+        return { kind: "hit", feed: { ...feed, features }, age };
       }
       return { kind: "miss" };
     } catch (err) {
@@ -222,7 +214,8 @@ function asSnapshot(feed: NormalizedFeed<EwsStation>): NormalizedFeed<EwsStation
 async function loadEwsSnapshot(cache: DwrCache | undefined, key: Request): Promise<NormalizedFeed<EwsStation>> {
   const feed = await fetchEwsInner();
   if (!feed.features.length || feed.meta.fallbackTier !== "live") throw new Error("DWR EWS returned no NST stations");
-  if (cache) await finishBackgroundWork(dwrCacheDeadline(cache.put(key, Response.json(feed, {
+  const hasCurrentWarningEvidence = feed.features.some(row => hasDwrClassification(row) && isCurrentObservation(row.observedAt));
+  if (cache && hasCurrentWarningEvidence) await finishBackgroundWork(dwrCacheDeadline(cache.put(key, Response.json(feed, {
     headers: {"cache-control": `public, max-age=${STALE_SERVE_S}`},
   }))).catch(err => {console.warn("DWR snapshot write failed", (err as Error).message);}));
   return feed;
@@ -230,13 +223,13 @@ async function loadEwsSnapshot(cache: DwrCache | undefined, key: Request): Promi
 /** A cold Worker can use the last-good shared snapshot through a DWR522.
  * Cache reads retain source/observation clocks and explicitly identify cache. */
 async function fetchEwsShared(): Promise<NormalizedFeed<EwsStation>> {
-  const cache = (globalThis as {caches?: {default?: DwrCache}}).caches?.default;
+  const cache = floodSnapshotCache();
   const key = new Request(DWR_SNAPSHOT_KEY);
   const snapshot = await readEwsSnapshot(cache, key);
   if (snapshot.kind === "hit") {
     if (snapshot.age <= TTL*1000) return snapshot.feed;
     // Older than the live window: serve it now, refresh in the background.
-    await finishBackgroundWork(loadEwsSnapshot(cache,key).catch(err => {console.warn("DWR background refresh failed", (err as Error).message);}));
+    await finishBackgroundWork(loadEwsSnapshot(cache,key).catch(err => {console.warn("DWR background refresh failed", (err as Error).message);}), false);
     return asSnapshot(snapshot.feed);
   }
   return loadEwsSnapshot(cache,key);
@@ -249,7 +242,7 @@ export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
     // The origin is down. If a last-good snapshot exists, serve it — an
     // outage must not blank the official layer while its own last reading is
     // still in hand. It is marked as a snapshot, never as live.
-    const cache = (globalThis as {caches?: {default?: DwrCache}}).caches?.default;
+    const cache = floodSnapshotCache();
     const snapshot = await readEwsSnapshot(cache, new Request(DWR_SNAPSHOT_KEY));
     if (snapshot.kind === "hit") {
       return ageEwsFeed(asSnapshot(snapshot.feed));
@@ -279,7 +272,7 @@ export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
  * snapshot in front of it — see the note on `probeWaterGauges`.
  */
 export async function probeEwsStations(): Promise<NormalizedFeed<EwsStation>> {
-  const cache = (globalThis as {caches?: {default?: DwrCache}}).caches?.default;
+  const cache = floodSnapshotCache();
   return ageEwsFeed(await loadEwsSnapshot(cache, new Request(DWR_SNAPSHOT_KEY)));
 }
 
@@ -295,14 +288,15 @@ async function fetchEwsInner(): Promise<NormalizedFeed<EwsStation>> {
       method: "POST",
       body,
       headers: { "User-Agent": "Mozilla/5.0" },
-    });
+    }, 12_000);
     if (raw == null || !Array.isArray(raw) || raw.length === 0) {
       throw new Error("DWR EWS returned no stations nationwide");
     }
 
     const features: EwsStation[] = raw
-      .filter((s) => String(s.province ?? "").includes(PROVINCE_TH))
+      .filter((s) => s && String(s.province ?? "").includes(PROVINCE_TH))
       .map((s) => {
+        const reportedStatus = status(s.status);
         const observedAt = parseDwrDate(s.date) ?? "";
         const ageMs = Date.now() - Date.parse(observedAt);
         return {
@@ -314,7 +308,8 @@ async function fetchEwsInner(): Promise<NormalizedFeed<EwsStation>> {
           tambon: s.tambon ?? "",
           amphoe: s.amphoe ?? "",
           basin: s.main_basin ?? "",
-          status: status(s.status),
+          status: reportedStatus ?? 0,
+          statusKnown: reportedStatus != null,
           rain: num(s.rain),
           rain12h: num(s.rain12h),
           rain07h: num(s.rain07h),

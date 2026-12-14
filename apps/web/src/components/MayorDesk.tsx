@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { MAYOR_DESK_RETENTION_MS, ageMayorDesk, mayorDeskAction, mayorDeskText } from "@nst/shared";
+import { FloodSourceLine } from "./FloodSourceDetails";
 import type { DeskLevel, DeskNewsItem, DeskPart, MayorDesk } from "@nst/shared";
 import { API_BASE } from "../lib/apiBase";
 import { useFeed } from "../hooks/useFeed";
@@ -43,7 +44,7 @@ function Chip({ level, children }: { level: DeskLevel; children: React.ReactNode
   return <span className={`desk-chip desk-chip--${level}`}>{children}</span>;
 }
 
-function PartLine({ part, now }: { part: DeskPart; now: number }) {
+function PartLine({ part, now, retained = false }: { part: DeskPart; now: number; retained?: boolean }) {
   const age = ageText(part.observedAt, now, part.staleAfterMs);
   const sourceAge = ageText(part.sourceFetchedAt ?? null, now, 60_000);
   const evidence = part.evidence.slice(["river", "rain", "forecast"].includes(part.key) || part.declared ? 1 : 0);
@@ -56,11 +57,12 @@ function PartLine({ part, now }: { part: DeskPart; now: number }) {
       </div>
       <div className="desk-reading__description">
         <p className={`desk-part__line${part.level === "unknown" ? " desk-part__line--muted" : ""}`}>{part.th}</p>
+        {part.sourceCoverage && (part.key === "river" || part.key === "rain" || part.key === "official") && <FloodSourceLine source={part.key} coverage={retained && part.sourceCoverage.tier === "live" ? { ...part.sourceCoverage, tier: "cache" } : part.sourceCoverage} now={now} thai includeLabel={false} />}
         <p className="desk-part__source">
           {part.sourceTh}
           {age && <span className={age.stale ? "desk-stale" : undefined}> · วัด/อ้างอิง {age.text}</span>}
           {sourceAge && <span> · ดึงข้อมูล {sourceAge.text}</span>}
-          {part.sourceTier && part.sourceTier !== "live" && <span className="desk-stale"> · {part.sourceTier === "cache" ? "ข้อมูลเก็บล่าสุด ไม่ใช่ข้อมูลสด" : "แหล่งข้อมูลไม่พร้อม"}</span>}
+          {!part.sourceCoverage && part.sourceTier && part.sourceTier !== "live" && <span className="desk-stale"> · {part.sourceTier === "cache" ? "ข้อมูลเก็บล่าสุด ไม่ใช่ข้อมูลสด" : "แหล่งข้อมูลไม่พร้อม"}</span>}
         </p>
       </div>
       {evidence.length > 0 && (
@@ -160,15 +162,15 @@ export default function MayorDesk() {
 
           <div className={`desk-readings${official?.declared && data.answerTh.startsWith(official.titleTh) ? " desk-readings--official-first" : ""}`}>
             <section className="desk-cell desk-cell--rivers" aria-label="ระดับน้ำที่สถานีวัด">
-              {rivers && <PartLine part={rivers} now={now} />}
+              {rivers && <PartLine part={rivers} now={now} retained={feed.retained} />}
             </section>
 
             <section className="desk-cell desk-cell--rain" aria-label="ฝนที่วัดได้">
-              {rain && <PartLine part={rain} now={now} />}
+              {rain && <PartLine part={rain} now={now} retained={feed.retained} />}
             </section>
 
             <section className="desk-cell desk-cell--official" aria-label="ประกาศและเตือนภัยจากหน่วยงานรัฐ">
-              {official && <PartLine part={official} now={now} />}
+              {official && <PartLine part={official} now={now} retained={feed.retained} />}
 
             </section>
             <section className="desk-cell desk-cell--forecast" aria-label="พยากรณ์ฝน">

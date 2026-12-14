@@ -12,6 +12,8 @@ export interface FeedState<T> {
   /** Upstream `meta.note` — explains *why* a feed is degraded (e.g. "Missing
    *  AISSTREAM_TOKEN"). Surfaced in the UI so a dead toggle is never silent. */
   note?: string;
+  excludedStationCount?: number;
+  retained?: boolean;
 }
 
 const STORAGE_PREFIX = "nst:feed:";
@@ -30,7 +32,7 @@ const FIRST_RETRIES = 0;
 const MAX_SAFE_INTERVAL_MS = 2_147_483_647;
 
 function storageKey(path: string): string {
-  return `${STORAGE_PREFIX}${path}`;
+  return `${STORAGE_PREFIX}${path.endsWith("/api/water/ews") ? "v2:" : ""}${path}`;
 }
 
 export function readLocal<T>(path: string, maxEvidenceAgeMs?: number): FeedState<T> | null {
@@ -46,7 +48,7 @@ export function readLocal<T>(path: string, maxEvidenceAgeMs?: number): FeedState
       const age = parsed.state.loadedAt ? Date.now() - Date.parse(parsed.state.loadedAt) : NaN;
       if (!Number.isFinite(age) || age < -300_000 || age > maxEvidenceAgeMs) return null;
     }
-    return ageState({ ...parsed.state, ageUpdatedAt: parsed.state.ageUpdatedAt ?? parsed.savedAt, fallbackTier: retainedTier(parsed.state.fallbackTier) });
+    return ageState({ ...parsed.state, ageUpdatedAt: parsed.state.ageUpdatedAt ?? parsed.savedAt, fallbackTier: retainedTier(parsed.state.fallbackTier), retained: true });
   } catch {
     return null;
   }
@@ -187,18 +189,20 @@ export function useFeed<T>(path: string, pollMs: number, requestTimeoutMs?: numb
             prev.fallbackTier === json.meta.fallbackTier &&
             prev.ageMinutes === json.meta.ageMinutes &&
             prev.note === json.meta.note &&
-            prev.error === null
+            prev.excludedStationCount === json.meta.excludedStationCount &&
+            !prev.retained && prev.error === null
           ) {
             return prev;
           }
           const next: FeedState<T> = {
             ageUpdatedAt: Date.now(),
-            data: prev.loadedAt === json.meta.fetchedAt ? prev.data : json.features,
+            data: prev.loadedAt === json.meta.fetchedAt && !prev.retained ? prev.data : json.features,
             ageMinutes: json.meta.ageMinutes,
             fallbackTier: json.meta.fallbackTier,
             loadedAt: json.meta.fetchedAt,
             error: null,
             note: json.meta.note,
+            excludedStationCount: json.meta.excludedStationCount,
           };
           writeLocal(path, next);
           return next;
@@ -218,7 +222,7 @@ export function useFeed<T>(path: string, pollMs: number, requestTimeoutMs?: numb
                 ? retainedTier(prev.fallbackTier)
                 : "unavailable";
           if (prev.error === errMsg && prev.fallbackTier === tier) return prev;
-          return { ...ageState(prev), error: errMsg, fallbackTier: tier };
+          return { ...ageState(prev), error: errMsg, fallbackTier: tier, retained: !!prev.loadedAt };
         });
       } finally {
         // A poll never cancels its own slow request; the next starts after settlement.

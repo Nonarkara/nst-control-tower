@@ -36,6 +36,8 @@ export type DeskLevel = "good" | "watch" | "alert" | "critical" | "unknown";
  */
 export type DeskKind = "measured" | "official" | "report" | "model";
 
+import type { FloodSourceCoverage } from "./floodSources.js";
+
 export interface DeskPart {
   key: string;
   level: DeskLevel;
@@ -65,6 +67,7 @@ export interface DeskPart {
   sourceFetchedAt?: string;
   sourceTier?: SourceMeta["fallbackTier"];
   sourceNote?: string;
+  sourceCoverage?: FloodSourceCoverage;
 
 }
 
@@ -195,17 +198,19 @@ export function buildDeskAnswer(parts: DeskPart[]): DeskAnswer {
 export function ageMayorDesk(desk: MayorDesk, now: number): MayorDesk {
   const generatedAge = now - Date.parse(desk.generatedAt);
   const stalled = !Number.isFinite(generatedAge) || generatedAge < -300_000 || generatedAge > 300_000;
-  const parts = desk.parts.map(part => {
+  const parts = desk.parts.map((part): DeskPart => {
     const observedAge = now - Date.parse(part.observedAt ?? "");
     const sourceAge = part.sourceFetchedAt ? now - Date.parse(part.sourceFetchedAt) : 0;
     const invalid = stalled || !Number.isFinite(observedAge) || observedAge < -300_000 || observedAge > part.staleAfterMs
       || !Number.isFinite(sourceAge) || sourceAge < -300_000 || sourceAge > 7200_000
       || part.sourceTier === "unavailable" || part.sourceTier === "scenario";
+    const sourceCoverage = stalled && part.sourceCoverage?.tier === "live"
+      ? { ...part.sourceCoverage, tier: "cache" as const } : part.sourceCoverage;
     if (!invalid || part.level === "unknown") {
-      if (part.sourceTier === "live" && sourceAge > 60_000) return {...part, sourceTier:"cache" as const, coverageIncomplete:true};
-      return part;
+      if (part.sourceTier === "live" && sourceAge > 60_000) return {...part, sourceTier:"cache" as const, sourceCoverage: sourceCoverage && {...sourceCoverage, tier:"cache"}, coverageIncomplete:true};
+      return sourceCoverage === part.sourceCoverage ? part : { ...part, sourceCoverage };
     }
-    return {...part, level:"unknown" as const, headlineTh:undefined, declared:false, coverageIncomplete:true,
+    return {...part, sourceCoverage, level:"unknown" as const, headlineTh:undefined, declared:false, coverageIncomplete:true,
       th:`ยังยืนยันข้อมูลปัจจุบันไม่ได้ — ข้อมูลเดิม: ${part.th}`,
       en:`Current conditions unconfirmed — previous evidence: ${part.en}`};
   });

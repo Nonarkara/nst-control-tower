@@ -7,6 +7,7 @@ import {
 import {
   STATUS_COLOR, CATEGORY_LABEL, adapterNameFor,
 } from "../lib/sourceCatalog";
+import { FloodSourceDetails, type FloodSources } from "./FloodSourceDetails";
 import { Dialog } from "./Dialog";
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
@@ -16,7 +17,7 @@ interface HealthPayload {
   adapters: import("@nst/shared").AdapterHealth[];
 }
 
-interface Props { open: boolean; onClose: () => void }
+interface Props { open: boolean; onClose: () => void; floodSources?: FloodSources; now?: number }
 
 const FILTERS = ["all", "live", "ready", "planned", "research", "stub"] as const;
 const CATEGORIES = Object.keys(CATEGORY_LABEL) as SourceCategory[];
@@ -28,7 +29,7 @@ const CATEGORIES = Object.keys(CATEGORY_LABEL) as SourceCategory[];
  * No invented field dictionaries or row previews — every number is a real
  * catalog count or a live /health/detailed reading.
  */
-export function SourceCatalog({ open, onClose }: Props) {
+export function SourceCatalog({ open, onClose, floodSources, now }: Props) {
   const [filter, setFilter] = useState<"all" | SourceStatus>("all");
   const [category, setCategory] = useState<SourceCategory | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -100,6 +101,7 @@ export function SourceCatalog({ open, onClose }: Props) {
       eyebrow="Data pipelines"
       title={`SOURCES · ${SOURCE_CATALOG.length}`}
     >
+      {floodSources && <FloodSourceDetails sources={floodSources} now={now ?? Date.now()} details />}
       <div className="dialog-summary">
         <span><span className="dot live" /> LIVE {counts.live}</span>
         <span><span className="dot cache" /> READY {counts.ready}</span>

@@ -1,3 +1,4 @@
+import { floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading } from "@nst/shared";
 import { validGeoAsset } from "./lib/geoAsset";
 import { isCurrentObservation } from "@nst/shared";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
@@ -1088,10 +1089,12 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
       }
       case "ews-stations": {
         title = `🔔 ${pick("name") ?? "EWS station"}`;
-        const st = num("status") ?? 0;
+        const st = num("status");
         if ((p as { stale?: boolean }).stale) {
           const obs = pick("observedAt");
           lines.push(`ไม่ได้รายงานข้อมูล — ข้อมูลล่าสุด ${obs ? new Date(obs).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "ไม่ทราบ"} · not reporting`);
+        } else if (st == null || !hasDwrClassification({ status: st, statusKnown: p.statusKnown !== false })) {
+          lines.push("ไม่ทราบสถานะเตือน DWR · Unknown warning classification");
         } else {
           lines.push(
             ["สถานะ 0 — ปกติ", "สถานะ 1 — เฝ้าระวัง", "สถานะ 2 — เตรียมพร้อม/เตรียมอพยพ", "สถานะ 3 — วิกฤติ/อพยพ"][st] ?? `สถานะ ${st}`,
@@ -2481,6 +2484,12 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     { label: "MK", tier: markets.fallbackTier, ageMinutes: markets.ageMinutes },
   ], [news.fallbackTier, news.ageMinutes, cityReports.fallbackTier, cityReports.ageMinutes, iticEvents.fallbackTier, iticEvents.ageMinutes, cctv.fallbackTier, cctv.ageMinutes, datago.fallbackTier, datago.ageMinutes, aqiTrend.fallbackTier, aqiTrend.ageMinutes, weather.fallbackTier, weather.ageMinutes, executive.fallbackTier, executive.ageMinutes, markets.fallbackTier, markets.ageMinutes]);
 
+  const floodSources = {
+    river: floodSourceCoverage(waterGaugesFeed.data, hasRiverReading, waterGaugesFeed.fallbackTier, waterGaugesFeed.excludedStationCount, waterGaugesFeed.note ?? waterGaugesFeed.error ?? undefined),
+    rain: floodSourceCoverage(waterRainFeed.data, hasRainReading, waterRainFeed.fallbackTier, waterRainFeed.excludedStationCount, waterRainFeed.note ?? waterRainFeed.error ?? undefined),
+    official: floodSourceCoverage(ewsStations.data, hasDwrClassification, ewsStations.fallbackTier, ewsStations.excludedStationCount, ewsStations.note ?? ewsStations.error ?? undefined),
+  };
+
   const mapController = useMemo(
     () =>
       ({
@@ -2526,7 +2535,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
           Offline — feeds are stale until the connection returns
         </div>
       )}
-      <MemoTopBar        feeds={feedHealth}
+      <MemoTopBar feeds={feedHealth} floodSources={floodSources}
         onOpenCatalog={useCallback(() => setCatalogOpen(true), [])}
         catalogCount={ALL_LAYERS.length}
         viewMode={viewMode}
@@ -3309,7 +3318,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
       />
       {/* Modals — lazy-loaded chunks, fetched only on first open */}
       <Suspense fallback={null}>
-        {catalogOpen && <SourceCatalog open={catalogOpen} onClose={() => setCatalogOpen(false)} />}
+        {catalogOpen && <SourceCatalog open={catalogOpen} onClose={() => setCatalogOpen(false)} floodSources={floodSources} now={observationNow} />}
       </Suspense>
       <Suspense fallback={null}>
         {manualOpen && <Manual open={manualOpen} onClose={() => setManualOpen(false)} />}

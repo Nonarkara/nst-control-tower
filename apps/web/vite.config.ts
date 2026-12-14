@@ -16,7 +16,7 @@ export default defineConfig({
       "/api": {
         // NST_API_PORT lets a second local API (e.g. a verification build) sit
         // beside the long-running dev API on 8794 without touching it.
-        target: `http://localhost:${process.env.NST_API_PORT ?? 8794}`,
+        target: `http://127.0.0.1:${process.env.NST_API_PORT ?? 8794}`,
         changeOrigin: true,
       },
     },

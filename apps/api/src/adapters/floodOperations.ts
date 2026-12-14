@@ -1,7 +1,8 @@
-import type { FloodOperations, NormalizedFeed, RainWindPoint } from "@nst/shared";
+import { hasRainReading, hasRiverReading, isCurrentObservation, type FloodOperations, type NormalizedFeed, type RainWindPoint } from "@nst/shared";
 import { cachedWithStale } from "../lib/cache.js";
 import { fetchJsonOrThrow } from "./common.js";
 import { fetchRelay, relaySnapshotMeta, mapRelayWater, mapRelayRain } from "./floodDashRelay.js";
+import { fetchDirectRainfall, fetchDirectWaterGauges } from "./thaiwater.js";
 import { fetchNstCctv } from "./cctvNst.js";
 import { fetchFloodContext } from "./floodContext.js";
 
@@ -63,15 +64,36 @@ async function fetchTide(): Promise<FloodOperations["tide"]> {
 
 /** Critical observations are shared independently of optional context/cameras. */
 export async function fetchFloodObservations() {
-  const relay = await fetchRelay();
+  // Leave time for the three-second direct HII contingency within the briefing budget.
+  const relay = await fetchRelay(15_000).catch((error: unknown) => {
+    console.warn("Flood briefing relay unavailable", String(error));
+    return null;
+  });
+  if (!relay) {
+    const [water, rain] = await Promise.all([fetchDirectWaterGauges(), fetchDirectRainfall()]);
+    return { water, rain };
+  }
   const { gauges } = mapRelayWater(relay.water);
   const { stations } = mapRelayRain(relay.rain);
   const excludedWater = relay.water.length - gauges.length;
   const excludedRain = relay.rain.length - stations.length;
   const meta = { source: "HII via FloodDash", ...relaySnapshotMeta(relay), note: "Observation times are retained per station; FloodDash relays HII readings" };
-  return {
+  const relayFeeds = {
     water: { features: gauges, meta: { ...meta, excludedStationCount: excludedWater, note: excludedWater ? `${meta.note} · ${excludedWater} station(s) excluded; conditions unconfirmed` : meta.note, fallbackTier: gauges.length ? meta.fallbackTier : "unavailable" as const } },
     rain: { features: stations, meta: { ...meta, excludedStationCount: excludedRain, note: excludedRain ? `${meta.note} · ${excludedRain} station(s) excluded; conditions unconfirmed` : meta.note, fallbackTier: stations.length ? meta.fallbackTier : "unavailable" as const } },
+  };
+  const now = Date.now();
+  const [water, rain] = await Promise.all([
+    gauges.some(row => isCurrentObservation(row.observedAt, now) && hasRiverReading(row))
+      ? relayFeeds.water : fetchDirectWaterGauges(),
+    stations.some(row => isCurrentObservation(row.observedAt, now) && hasRainReading(row))
+      ? relayFeeds.rain : fetchDirectRainfall(),
+  ]);
+  return {
+    water: water.meta.fallbackTier === "unavailable" && gauges.length
+      ? { ...relayFeeds.water, meta: { ...relayFeeds.water.meta, fallbackTier: "cache" as const } } : water,
+    rain: rain.meta.fallbackTier === "unavailable" && stations.length
+      ? { ...relayFeeds.rain, meta: { ...relayFeeds.rain.meta, fallbackTier: "cache" as const } } : rain,
   };
 }
 
@@ -81,7 +103,7 @@ export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperat
     // endpoint is blocked from Worker egress; avoid two failed direct requests
     // followed by duplicate relay reads. Keep initial fan-out within Workers'
     // six outgoing connections (relay + forecast + tide + three context reads).
-    const observedWork = withinOperationsDeadline(fetchFloodObservations());
+    const observedWork = withinOperationsDeadline(fetchFloodObservations(), 22_000);
     const weatherWork = withinOperationsDeadline(fetchFloodWeather());
     const tideWork = withinOperationsDeadline(fetchTide());
     const cameraWork = withinOperationsDeadline(Promise.allSettled([observedWork, weatherWork, tideWork]).then(() => fetchNstCctv()));
@@ -91,7 +113,7 @@ export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperat
     const unavailable = (source: string) => ({ source, fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "unavailable" as const });
     const gaps: string[] = [];
     const result = <T>(r: PromiseSettledResult<T>, name: string): T | null => { if (r.status === "fulfilled") return r.value; gaps.push(name); return null; };
-    const observed = result(observations, "HII province relay unavailable");
+    const observed = result(observations, "HII observations unavailable or exceeded their deadline");
     const w = observed?.water; const r = observed?.rain;
     const f = result(weather, "Hourly rain/wind model unavailable"); const t = result(tide, "Coastal model unavailable");
     const c = result(context, "FloodDash context unavailable"); const cams = result(cameras, "Municipal camera inventory unavailable")?.features.filter(c => c.category === "water") ?? [];
@@ -102,6 +124,6 @@ export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperat
     if (r?.meta.excludedStationCount) gaps.push(`${r.meta.excludedStationCount} rain station(s) excluded; conditions unconfirmed`);
     const now = new Date().toISOString();
     const feature: FloodOperations = { generatedAt: now, gauges: w?.features ?? [], rain: r?.features ?? [], waterMeta: w?.meta ?? unavailable("thaiwater"), rainMeta: r?.meta ?? unavailable("thaiwater"), weather: f?.points ?? [], weatherFetchedAt: f?.fetchedAt ?? null, tide: t, context: c ?? { fetchedAt: now, wetness: null, rainTrend: null, tmd: null, errors: ["FloodDash context unavailable"] }, cameraCounts: { total: cams.length, online: cams.filter(c => c.status === "online").length, unknown: cams.filter(c => c.status !== "online" && c.status !== "offline").length }, gaps: [...gaps, ...(c?.errors ?? [])] };
-    return { features: [feature], meta: { source: "HII via FloodDash; TMD via FloodDash; Open-Meteo models", fetchedAt: now, ageMinutes: 0, fallbackTier: "scenario", note: "Operational synthesis, not an official warning or calibrated inundation prediction" } };
+    return { features: [feature], meta: { source: "HII and FloodDash observations; TMD via FloodDash; Open-Meteo models", fetchedAt: now, ageMinutes: 0, fallbackTier: "scenario", note: "Operational synthesis, not an official warning or calibrated inundation prediction" } };
   }, 600, true);
 }

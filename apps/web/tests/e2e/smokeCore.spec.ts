@@ -434,3 +434,33 @@ test.describe("Headline language", () => {
     await ctx.close();
   });
 });
+
+for (const [width, height] of [[390, 844], [1024, 900], [1440, 900]]) {
+  test(`flood source status shows retained and missing feeds at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const stamp = new Date().toISOString();
+    const meta = { source: "fixture", ageMinutes: 0, fetchedAt: stamp, fallbackTier: "live" };
+    await page.route("**/api/water/gauges?**", route => route.fulfill({
+      json: { features: [{ id: "g1", name: "Gauge one", observedAt: stamp, levelMsl: 1, lat: 8.4, lng: 99.9,
+        levelPrev: null, warningMsl: null, criticalMsl: null, diffFromBank: null, situationLevel: null,
+        trend: "stable", riverName: "", amphoe: "เมือง", isKeyStation: false, stationCode: "G1", bankMsl: null, fullnessPct: null }], meta },
+    }));
+    await page.route("**/api/water/rain?**", route => route.fulfill({
+      json: { features: [{ id: "r1", name: "Rain one", observedAt: stamp, rain24h: 0, rain1h: 0, amphoe: "เมือง", lat: 8.4, lng: 99.9 }], meta: { ...meta, fallbackTier: "cache" } },
+    }));
+    await page.route("**/api/water/ews?**", route => route.fulfill({
+      json: { features: [], meta: { ...meta, fallbackTier: "unavailable", note: "DWR origin unreachable" } },
+    }));
+    await page.goto("/");
+    const button = page.getByRole("button", { name: /FLOOD 1\/3.*Open source details/ });
+    await expect(button).toBeVisible();
+    const bounds = await button.boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+    await button.click();
+    const sources = page.getByRole("region", { name: "Flood data sources" });
+    await expect(sources).toContainText("River gauges · Current");
+    await expect(sources).toContainText("Rainfall · Retained");
+    await expect(sources).toContainText("DWR warnings · Unavailable");
+    await expect(sources).toContainText("DWR origin unreachable");
+  });
+}

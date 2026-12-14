@@ -28,6 +28,7 @@
  * translation is never a missing story.
  */
 
+import { floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading } from "@nst/shared";
 import {
   ageMayorDesk,
   MAYOR_DESK_RETENTION_MS,
@@ -60,8 +61,8 @@ const RIVER: Omit<DeskPart, "level" | "th" | "en" | "evidence" | "observedAt" | 
   kind: "measured",
   titleTh: "ระดับน้ำที่สถานีวัด",
   titleEn: "River levels at gauges",
-  sourceTh: "HII ThaiWater ผ่าน FloodDash",
-  sourceEn: "HII ThaiWater via FloodDash",
+  sourceTh: "HII ThaiWater",
+  sourceEn: "HII ThaiWater",
   staleAfterMs: 2 * HOUR,
 };
 
@@ -85,8 +86,8 @@ const RAIN: Omit<DeskPart, "level" | "th" | "en" | "evidence" | "observedAt" | "
   kind: "measured",
   titleTh: "ฝนที่วัดได้ 24 ชม.",
   titleEn: "Measured rain, 24 h",
-  sourceTh: "HII ThaiWater ผ่าน FloodDash",
-  sourceEn: "HII ThaiWater via FloodDash",
+  sourceTh: "HII ThaiWater",
+  sourceEn: "HII ThaiWater",
   staleAfterMs: 2 * HOUR,
 };
 
@@ -199,7 +200,7 @@ export function riverPart(
  * distance from the authority's own per-station alert level.
  */
 export function officialPart(
-  stations: Array<{ id: string; name: string; amphoe: string; type: string; status: number; waterLevel: number | null; alertMax: number | null; observedAt: string; stale: boolean }>,
+  stations: Array<{ id: string; name: string; amphoe: string; type: string; status: number; statusKnown?: boolean; waterLevel: number | null; alertMax: number | null; observedAt: string; stale: boolean }>,
   now: number,
 ): DeskPart {
   if (!stations.length) {
@@ -209,7 +210,11 @@ export function officialPart(
     && Date.parse(s.observedAt) <= now + 5 * 60_000 && now - Date.parse(s.observedAt) <= CURRENT_MS);
   if (!current.length) return unavailable(OFFICIAL,
     "ไม่มีรายงาน DWR ภายใน 2 ชม. — ยืนยันสถานะเตือนปัจจุบันไม่ได้", "No current DWR reports within 2 h — current alert status is unknown.");
-  const alerting = current.filter(s => s.status >= 1 && s.status <= 3).sort((a,b) => b.status-a.status);
+  const classified = current.filter(hasDwrClassification);
+  if (!classified.length) return unavailable(OFFICIAL,
+    "ยังยืนยันสถานะเตือน DWR ไม่ได้ — รายงานปัจจุบันไม่มีสถานะที่ใช้ได้",
+    "Current DWR reports lack a usable alert classification.");
+  const alerting = classified.filter(s => s.status >= 1).sort((a,b) => b.status-a.status);
   if (alerting.length) {
     const top = alerting[0];
     const tier = top.status === 3 ? "วิกฤติ" : top.status === 2 ? "เตรียมพร้อม" : "เฝ้าระวัง";
@@ -218,7 +223,7 @@ export function officialPart(
       ...OFFICIAL,
       level,
       declared: true,
-      coverageIncomplete: current.length < stations.length,
+      coverageIncomplete: classified.length < stations.length,
       th: `DWR ประกาศเตือน ${alerting.length} สถานี — ระดับ${tier} · ${top.name} (${top.amphoe})`,
       evidence: alerting.slice(0, 3).map(a => `${a.name} (${a.amphoe}) — ระดับ${a.status === 3 ? "วิกฤติ" : a.status === 2 ? "เตรียมพร้อม" : "เฝ้าระวัง"}`),
       en: `DWR has declared an alert on ${alerting.length} station(s) — tier ${tier} · ${top.name} (${top.amphoe})`,
@@ -263,7 +268,7 @@ export function officialPart(
   return {
     ...OFFICIAL,
     level,
-    coverageIncomplete: measured < total || current.length < stations.length,
+    coverageIncomplete: measured < total || classified.length < stations.length,
     th: line,
     // Keep a bounded comparison of nearest thresholds, current reports
     // first; historical rows stay labeled and cannot drive the headline.
@@ -875,7 +880,9 @@ export async function translateHeadlines(
 export function withSource(part: DeskPart, meta?: SourceMeta): DeskPart {
   if (!meta) return {...part, coverageIncomplete:true};
   const excluded = meta.excludedStationCount ?? 0;
-  return {...part, sourceFetchedAt:meta.fetchedAt, sourceTier:meta.fallbackTier, sourceNote:meta.note,
+  const relay = /flooddash/i.test(meta.source ?? "") && (part.key === "river" || part.key === "rain");
+  return {...part, sourceTh: relay ? "HII ThaiWater ผ่าน FloodDash" : part.sourceTh,
+    sourceEn: relay ? "HII ThaiWater via FloodDash" : part.sourceEn, sourceFetchedAt:meta.fetchedAt, sourceTier:meta.fallbackTier, sourceNote:meta.note,
     th: excluded > 0 ? `${part.th} · อีก ${excluded} สถานีไม่มีข้อมูลที่ใช้ได้ จึงยังยืนยันสภาพไม่ได้` : part.th,
     en: excluded > 0 ? `${part.en} · ${excluded} station(s) excluded; conditions unconfirmed` : part.en,
     coverageIncomplete:part.coverageIncomplete || meta.fallbackTier !== "live" || excluded > 0};
@@ -1010,7 +1017,7 @@ export async function fetchMayorDesk(env: MayorDeskEnv = {}): Promise<Normalized
   const feed = await cachedWithStale<NormalizedFeed<MayorDesk>>("mayor-desk", 60, async () => {
     const now = Date.now();
     const [observations, weather, ews, news] = await Promise.allSettled([
-      withinDeskBudget(fetchFloodObservations(), CRITICAL_SOURCE_BUDGET_MS),
+      withinDeskBudget(fetchFloodObservations(), 21_000),
       withinDeskBudget(fetchFloodWeather()),
       withinDeskBudget(fetchEwsStations(), CRITICAL_SOURCE_BUDGET_MS),
       withinDeskBudget(fetchNews()),
@@ -1020,9 +1027,15 @@ export async function fetchMayorDesk(env: MayorDeskEnv = {}): Promise<Normalized
     const observed = observations.status === "fulfilled" ? observations.value : undefined;
     if (!observed) gaps.push("HII water/rain observations unavailable or exceeded their deadline");
     if (weather.status === "rejected") gaps.push("Rain forecast source unavailable or exceeded its deadline");
-    const river = withSource(riverPart(observed?.water.features ?? [], now), observed?.water.meta);
-    const official = withSource(officialPart(ews.status === "fulfilled" ? ews.value.features : [], now), ews.status === "fulfilled" ? ews.value.meta : undefined);
-    const rain = withSource(rainPart(observed?.rain.features ?? [], now), observed?.rain.meta);
+    const waterFeed = observed?.water;
+    const rainFeed = observed?.rain;
+    const warningFeed = ews.status === "fulfilled" ? ews.value : undefined;
+    const river = withSource(riverPart(waterFeed?.features ?? [], now), waterFeed?.meta);
+    river.sourceCoverage = floodSourceCoverage(waterFeed?.features ?? [], hasRiverReading, waterFeed?.meta?.fallbackTier ?? "unavailable", waterFeed?.meta?.excludedStationCount, waterFeed?.meta?.note);
+    const official = withSource(officialPart(warningFeed?.features ?? [], now), warningFeed?.meta);
+    official.sourceCoverage = floodSourceCoverage(warningFeed?.features ?? [], hasDwrClassification, warningFeed?.meta?.fallbackTier ?? "unavailable", warningFeed?.meta?.excludedStationCount, warningFeed?.meta?.note);
+    const rain = withSource(rainPart(rainFeed?.features ?? [], now), rainFeed?.meta);
+    rain.sourceCoverage = floodSourceCoverage(rainFeed?.features ?? [], hasRainReading, rainFeed?.meta?.fallbackTier ?? "unavailable", rainFeed?.meta?.excludedStationCount, rainFeed?.meta?.note);
     const forecast = forecastPart(weather.status === "fulfilled" ? weather.value.points : [], weather.status === "fulfilled" ? weather.value.fetchedAt : null, now);
     const parts = [river, official, rain, forecast];
 
@@ -1077,7 +1090,7 @@ export async function fetchMayorDesk(env: MayorDeskEnv = {}): Promise<Normalized
     const fresh: NormalizedFeed<MayorDesk> = {
       features: [feature],
       meta: {
-        source: "HII via FloodDash · DWR EWS · Open-Meteo · Google News",
+        source: "HII ThaiWater · DWR EWS · Open-Meteo · Google News",
         fetchedAt: feature.generatedAt,
         ageMinutes: 0,
         fallbackTier: "scenario",

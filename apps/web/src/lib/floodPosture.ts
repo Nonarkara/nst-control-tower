@@ -1,11 +1,11 @@
-import { isCurrentObservation, type WaterGauge, type RainfallStation, type EwsStation } from "@nst/shared";
+import { hasDwrClassification, isCurrentObservation, type WaterGauge, type RainfallStation, type EwsStation } from "@nst/shared";
 
 /** Provincial observations only. No administrative-area rainfall is routed to
  * the city and no municipal evacuation stage is generated from this summary. */
 export function summarizeFloodEvidence(gauges: WaterGauge[], rain: RainfallStation[], ews: EwsStation[], now = Date.now()) {
   const water = gauges.filter(g => isCurrentObservation(g.observedAt, now));
   const rainfall = rain.filter(r => isCurrentObservation(r.observedAt, now) && r.rain24h != null && Number.isFinite(r.rain24h) && r.rain24h >= 0);
-  const warnings = ews.filter(e => !e.stale && isCurrentObservation(e.observedAt, now));
+  const warnings = ews.filter(e => !e.stale && hasDwrClassification(e) && isCurrentObservation(e.observedAt, now));
   return {
     waterCount: water.length,
     assessedWaterCount: water.filter(g => Number.isFinite(g.situationLevel) || Number.isFinite(g.diffFromBank)).length,

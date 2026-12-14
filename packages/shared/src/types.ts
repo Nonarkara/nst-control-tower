@@ -383,6 +383,8 @@ export interface EwsStation {
   basin: string;
   /** 0 = normal · 1 = watch (เฝ้าระวัง) · 2 = prepare (เตรียมพร้อม) · 3 = critical (วิกฤติ). */
   status: 0 | 1 | 2 | 3;
+  /** False when the upstream status was absent or outside its documented values. */
+  statusKnown?: boolean;
   /** Current rainfall (mm). */
   rain: number | null;
   /** Rainfall last 12 hours (mm). */

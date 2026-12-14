@@ -6,6 +6,8 @@
  * live in the status bar, and every feed's detail lives in the source catalog.
  * Each control's visible text is contained in its accessible name (WCAG 2.5.3).
  */
+import { floodSourceStatus } from "@nst/shared";
+import type { FloodSources } from "./FloodSourceDetails";
 import { useEffect, useRef, useState } from "react";
 import { type AcademicSnapshot, type FallbackTier, NST } from "@nst/shared";
 import { useTheme } from "../hooks/useTheme";
@@ -26,6 +28,7 @@ export interface TopBarConditions {
 
 interface Props {
   feeds: FeedHealth[];
+  floodSources?: FloodSources;
   onOpenCatalog: () => void;
   catalogCount: number;
   viewMode: "2D" | "3D";
@@ -195,6 +198,7 @@ function MoreMenu({ items }: { items: Array<{ label: string; ariaLabel?: string;
 
 export function TopBar({
   feeds,
+  floodSources,
   onOpenCatalog,
   viewMode,
   onCycleViewMode,
@@ -219,7 +223,13 @@ export function TopBar({
   const loadingCount = feeds.filter((f) => f.tier === "loading").length;
   const health = feedHealthWord(systemStatus, liveCount, feeds.length, loadingCount);
   const notLive = feeds.length - liveCount;
-  const healthLabel = feedHealthShort(health.dot, notLive, feeds.length);
+  const floodStates = floodSources && Object.values(floodSources).map(source => floodSourceStatus(source, now.getTime()));
+  const currentFlood = floodStates?.filter(source => source.state === "current").length ?? 0;
+  const floodChecking = floodStates?.some(source => source.state === "checking");
+  const incompleteFlood = floodStates?.some(source => source.usable < source.total);
+  const floodDot = floodChecking ? "loading" : currentFlood === 3 && !incompleteFlood ? "live" : currentFlood > 0 ? "stale" : "unavailable";
+  const healthLabel = floodStates ? (floodChecking ? "FLOOD …" : "FLOOD " + currentFlood + "/3") : feedHealthShort(health.dot, notLive, feeds.length);
+  const healthWord = floodStates ? (floodChecking ? "Checking flood feeds" : currentFlood + " of 3 flood feeds current" + (incompleteFlood ? ". Incomplete station coverage" : "")) : health.word;
   const air = aqiBand(conditions?.aqi ?? null);
   const nextView = viewMode === "2D" ? "3D" : "2D";
   const nextTheme = theme === "dark" ? "light" : "dark";
@@ -275,10 +285,10 @@ export function TopBar({
         type="button"
         className="btn topbar-health"
         onClick={onOpenCatalog}
-        aria-label={`${healthLabel} — ${health.word}. Open source details.`}
+        aria-label={`${healthLabel} — ${healthWord}. Open source details.`}
         title="Which data feeds are live, stale or down — opens the source catalog"
       >
-        <span className={`dot ${health.dot}`} aria-hidden="true" />
+        <span className={`dot ${floodStates ? floodDot : health.dot}`} aria-hidden="true" />
         <span className="topbar-health__short">{healthLabel}</span>
       </button>
 

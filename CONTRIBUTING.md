@@ -7,8 +7,8 @@
 เครื่องที่ใช้คือ Node 20 ขึ้นไป และ pnpm 10.33 ตาม `package.json`
 
 ```bash
-pnpm install
-pnpm dev                         # เว็บ :5173 และ API
+pnpm install --frozen-lockfile
+pnpm dev                         # เว็บ :5173 และ API :8794
 pnpm --filter @nst/shared test
 pnpm --filter @nst/api test
 pnpm --filter @nst/web test
@@ -36,11 +36,11 @@ CI ใน `.github/workflows/test.yml` รันตรวจชนิดแล�
 
 Patches are welcome, including flood-data bugs and docs that help another city fork this. A change to what the screen does needs a test beside it. Disabling a test to go green is not a fix.
 
-The toolchain is Node 20 or newer and pnpm 10.33, as `package.json` records.
+The toolchain is Node 20 or newer and pnpm 10.33. Open the Studio development checkout in Codex so its terminal starts at the right root. On macOS, double-click `Start NST.command` from that checkout. Use `NST_WEB_PORT=5193 NST_API_PORT=8894 pnpm dev` to run a second copy. The launcher uses the local Node API, which can reach DWR from the Studio. Use `NST_API_RUNTIME=worker pnpm dev` to exercise Wrangler and the Worker runtime.
 
 ```bash
-pnpm install
-pnpm dev                         # web :5173 and the API
+pnpm install --frozen-lockfile
+pnpm dev                         # web :5173 and API :8794
 pnpm --filter @nst/shared test
 pnpm --filter @nst/api test
 pnpm --filter @nst/web test

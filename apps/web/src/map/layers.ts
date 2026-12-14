@@ -49,7 +49,7 @@ import {
   type LandmarkKind,
 } from "../lib/building";
 import { ZONE_STATUS_RGB, ZONE_STATUS_LABEL, isThaDeeZone, leadTimeToCity, worstStatus, CELERITY_MIN_MS, type ZoneSummary } from "../lib/watershed";
-import type { BasinWaterBalance } from "@nst/shared";
+import { hasDwrClassification, type BasinWaterBalance } from "@nst/shared";
 import { STATUS, statusRgba, type StatusLevel } from "../lib/status";
 import { MAP_FONT } from "./fonts";
 
@@ -3206,7 +3206,7 @@ export function ewsStationsLayer(stations: EwsStation[]) {
     getFillColor: (e) => {
       // A station that stopped reporting shows as "no data", not green —
       // several NST stations last reported months ago.
-      if (e.stale) return statusRgba("unknown", 140);
+      if (e.stale || !hasDwrClassification(e)) return statusRgba("unknown", 140);
       const c = EWS_STATUS_RGB[e.status] ?? EWS_STATUS_RGB[0];
       return [c[0], c[1], c[2], e.status >= 1 ? 235 : 150] as [number, number, number, number];
     },

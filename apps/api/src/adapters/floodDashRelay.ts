@@ -15,7 +15,8 @@
  *  - The note says how many were dropped, so "no data" is visible.
  */
 import { finishBackgroundWork } from "../lib/cache.js";
-import type { RainfallStation, WaterGauge } from "@nst/shared";
+import { floodSnapshotCache } from "../lib/floodSnapshotCache.js";
+import { hasRainReading, hasRiverReading, type RainfallStation, type WaterGauge } from "@nst/shared";
 import { fetchJsonOrThrow } from "./common.js";
 import { AMPHOE_NAMES, AMPHOE_POINTS } from "../data/amphoePoints.js";
 
@@ -107,8 +108,8 @@ function isSilent(ageMin: number | null, observedAt: string | null): boolean {
  * Out of HII's 1-5 scale is not a level, so it is null.
  */
 function situation(raw: number | null | undefined): WaterGauge["situationLevel"] {
-  if (raw == null || !Number.isFinite(raw)) return null;
-  const s = Math.round(raw);
+  if (raw == null || !Number.isInteger(raw)) return null;
+  const s = raw;
   return s >= 1 && s <= 5 ? (s as 1 | 2 | 3 | 4 | 5) : null;
 }
 
@@ -205,16 +206,6 @@ export const RELAY_TIMEOUT_MS = 25_000;
 export const RELAY_EDGE_TTL_S = 2 * 60 * 60;
 export const RELAY_FRESH_MS = 60_000;
 
-interface EdgeCache {
-  match(req: Request): Promise<Response | undefined>;
-  put(req: Request, res: Response): Promise<void>;
-}
-
-function edgeCache(): EdgeCache | null {
-  const c = (globalThis as { caches?: { default?: EdgeCache } }).caches?.default;
-  return c ?? null;
-}
-
 function validShape(body: RelayResponse | null | undefined): body is RelayResponse {
   return Array.isArray(body?.water) && Array.isArray(body?.rain);
 }
@@ -255,13 +246,13 @@ function usableFeeds(body: RelayResponse) {
     return Number.isFinite(row.lat) && Math.abs(row.lat) <= 90 && Number.isFinite(row.lng) && Math.abs(row.lng) <= 180
       && Number.isFinite(age) && age >= -5 * 60_000 && age <= 2 * 3600_000;
   };
-  const usableWater = mapRelayWater(body.water).gauges.some(row => recent(row) && row.levelMsl != null && Number.isFinite(row.levelMsl));
-  const usableRain = mapRelayRain(body.rain).stations.some(row => recent(row) && [row.rain1h, row.rain24h].some(value => value != null && Number.isFinite(value)));
+  const usableWater = mapRelayWater(body.water).gauges.some(row => recent(row) && hasRiverReading(row));
+  const usableRain = mapRelayRain(body.rain).stations.some(row => recent(row) && hasRainReading(row));
   return { usableWater, usableRain };
 }
 
-async function refreshRelay(cache: EdgeCache | null, key: Request): Promise<RelayResponse> {
-  const body = await fetchJsonOrThrow<RelayResponse>(RELAY_URL, undefined, RELAY_TIMEOUT_MS);
+async function refreshRelay(cache: ReturnType<typeof floodSnapshotCache>, key: Request, timeoutMs = RELAY_TIMEOUT_MS): Promise<RelayResponse> {
+  const body = await fetchJsonOrThrow<RelayResponse>(RELAY_URL, undefined, timeoutMs);
   if (!validShape(body) || (!body.water.length && !body.rain.length)) throw new Error("FloodDash relay returned no station snapshot");
   const snapshot: RelayResponse = {...body, relayFetchedAt: new Date().toISOString(), relayFromCache: false};
   // The combined cache is transactional: a partial/invalid source reply may
@@ -290,13 +281,13 @@ async function refreshRelay(cache: EdgeCache | null, key: Request): Promise<Rela
  * The cache is still written, so the probe leaves the cache warm.
  */
 export async function fetchRelayDirect(): Promise<RelayResponse> {
-  const cache = edgeCache();
+  const cache = floodSnapshotCache();
   const key = new Request(RELAY_URL);
   return refreshRelay(cache, key);
 }
 
-export async function fetchRelay(): Promise<RelayResponse> {
-  const cache = edgeCache();
+export async function fetchRelay(timeoutMs = RELAY_TIMEOUT_MS): Promise<RelayResponse> {
+  const cache = floodSnapshotCache();
   const key = new Request(RELAY_URL);
   if (cache) {
     try {
@@ -314,7 +305,7 @@ export async function fetchRelay(): Promise<RelayResponse> {
           // Keep the old snapshot if refresh fails, including an empty HTTP200.
           await finishBackgroundWork(refreshRelay(cache, key).catch(err => {
             console.warn("floodDashRelay background refresh failed", (err as Error).message);
-          }));
+          }), false);
           return {...snapshot, relayFromCache: true};
         }
       }
@@ -329,11 +320,11 @@ export async function fetchRelay(): Promise<RelayResponse> {
   // fail the same way, and the cache could never fill. Leave one more
   // attempt running in the background: the next request finds a filled cache
   // instead of another timeout.
-  try { return await refreshRelay(cache, key); }
+  try { return await refreshRelay(cache, key, timeoutMs); }
   catch (err) {
     console.warn("floodDashRelay fetch failed", (err as Error).message);
     if (isTimeoutFailure(err)) {
-      await finishBackgroundWork(refreshRelay(cache, key).catch(() => {}));
+      await finishBackgroundWork(refreshRelay(cache, key).catch(() => {}), false);
     }
     throw err;
   }

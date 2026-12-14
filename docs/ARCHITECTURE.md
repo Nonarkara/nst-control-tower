@@ -171,3 +171,30 @@ building GeoJSON on restart.
 
 Coding conventions for this repository are in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 [`docs/DATA-SOURCES.md`](DATA-SOURCES.md) is the categorised source catalog.
+
+## Flood feed outages
+
+Operations shows the current-source count for river gauges, rainfall and DWR.
+Open Source Details for availability, gaps and the age of the oldest usable
+observation. Flood Watch and Mayor's Desk use the same two-hour coverage count.
+Flood Watch also keeps its stricter 90-minute decision window. The station
+denominator includes records returned or excluded by the source. It is not a
+station inventory or a province-wide safety assessment.
+
+The briefings ordinarily share one FloodDash province response for HII water
+and rain. The foreground relay fetch has a 15-second budget. If the relay
+fails or one feed lacks recent usable observations, the affected feeds try
+direct ThaiWater separately with a three-second budget. A bounded background
+relay refresh retains the normal 25-second upstream allowance. Direct
+ThaiWater reachability depends on the runtime's network path. Each feed keeps
+its own source and observation clocks. A partial or unusable response cannot
+overwrite a usable shared relay snapshot.
+
+During an outage, check the source rows before using a briefing. The
+`/api/health` endpoint checks the process. A single
+`/api/health/flood-readiness` request checks access to upstream flood
+observations by source. A 503 may represent one unavailable source while
+others are still usable. Back-to-back readiness probes make additional
+upstream requests. If both HII paths fail, use clearly labelled last-good
+evidence while it is available and verify current conditions with the source
+owner. The Node launcher holds the two last-good snapshots in memory for the current process. Leave the established relay in place during a development exercise.
