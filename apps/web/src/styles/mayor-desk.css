@@ -25,6 +25,7 @@
 .desk-answer__action { margin:0; font-size:var(--text-sm); max-width:65ch; }
 .desk-answer__meta { margin:6px 0 0; font-size:13px; color:var(--ink-3); }
 .desk-answer__meta a { color:var(--accent); }
+.desk[lang="en"] .desk-evidence__value > span { white-space:normal; }
 
 /* The label identifies a source; the explanation and readings share a row.
    Each row ends at its content, with no minimum height or stretched panel. */

@@ -41,11 +41,12 @@ export function SourceCatalog({ open, onClose, floodSources, now }: Props) {
     const load = async () => {
       try {
         const res = await fetch(`${API_BASE}/api/health/detailed`);
-        if (!res.ok) return;
+        if (!res.ok) throw new Error("Adapter health unavailable");
         const json = (await res.json()) as HealthPayload;
+        if (!Array.isArray(json?.adapters) || !json.system) throw new Error("Invalid adapter health");
         if (!cancelled) setHealth(json);
       } catch {
-        // Silent — health surface is best-effort
+        if (!cancelled) setHealth(null);
       }
     };
     load();

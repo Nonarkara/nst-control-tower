@@ -527,3 +527,14 @@ it("rain coverage denominator retains returned older and missing-total records",
  expect(p.en).toContain("1/3");expect(p.en).toContain("within 2 h");
  expect(p.level).toBe("watch");expect(p.coverageIncomplete).toBe(true);
 });
+
+it("keeps declared DWR severity and the station evidence available in English", () => {
+  const now = Date.parse("2026-12-18T02:15:00Z");
+  const part = officialPart([
+    { id: "test", name: "Canal", amphoe: "Test district", type: "water", status: 3, waterLevel: 2, alertMax: 1,
+      observedAt: new Date(now).toISOString(), stale: false },
+  ], now);
+  expect(part).toMatchObject({ level: "critical", declared: true });
+  expect(part.en).toContain("critical");
+  expect(part.evidenceEn).toEqual(["Canal (Test district) — critical"]);
+});

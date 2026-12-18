@@ -9,7 +9,10 @@ describe("resolveApiBase", () => {
     base => expect(resolveApiBase(base, true)).toBe(""),
   );
 
-  it.each([undefined, "https://other-api.nonarkara.org", "http://other.drnon.workers.dev"])(
+  it.each([
+    undefined, "https://other-api.nonarkara.org", "http://other.drnon.workers.dev",
+    "https://other.nonarkara.org:8443", "https://other.drnon.workers.dev.", "//other.drnon.workers.dev",
+  ])(
     "uses the NST Worker in production with configuration %s",
     base => expect(resolveApiBase(base, false)).toBe(nstWorker),
   );

@@ -1,4 +1,4 @@
-import {test, expect} from "@playwright/test";
+import {test, expect} from "./fixtures";
 import {readFileSync, mkdirSync, writeFileSync} from "node:fs";
 import path from "node:path";
 
@@ -46,6 +46,20 @@ for (const width of [390,1024,1440]) {
     await page.getByRole('button',{name:'ปรับปรุง',exact:true}).press('Tab');
     await expect(page.getByRole('button',{name:'คัดลอกส่ง LINE',exact:true})).toBeFocused();
     expect(await page.evaluate(()=>getComputedStyle(document.activeElement!).outlineStyle)).toBe('solid');
+    await page.getByRole("button", {name:"English", exact:true}).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.locator(".desk-answer__text")).toContainText("PTTEP3");
+    await expect(page.locator(".desk-answer__action")).toContainText("Verify next");
+    await expect(page.locator(".desk-answer a[href='#desk-rain']")).toBeVisible();
+    const english = await page.locator(".desk-answer").boundingBox();
+    expect(english?.y).toBeGreaterThanOrEqual(0);
+    expect(english!.y + english!.height).toBeLessThan(width === 390 ? 844 : 900);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (process.env.NST_DESK_ARTIFACT_DIR) await page.screenshot({path:path.join(process.env.NST_DESK_ARTIFACT_DIR,'mayor-en-' + width + '.png')});
+    await page.locator(".desk-answer a[href='#desk-rain']").click();
+    await expect(page.locator("#desk-rain")).toBeFocused();
+    await page.getByRole("button", {name:"ภาษาไทย", exact:true}).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "th");
     await page.getByText('ข่าวเพิ่มเติม 5 เรื่อง',{exact:true}).click();
     await expect(page.locator('.desk-news-more[open]')).toBeVisible();
     if(process.env.NST_DESK_ARTIFACT_DIR) await page.screenshot({path:path.join(process.env.NST_DESK_ARTIFACT_DIR,`${process.env.NST_DESK_BASELINE?'before':'after'}-expanded-${width}.png`),fullPage:true});

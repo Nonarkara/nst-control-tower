@@ -40,6 +40,7 @@ function CameraSession({ camera, picker, onSignal, onShowOnMap }: {
   const [comparison, setComparison] = useState<CameraWaterSignal | null>(null);
   const [mark, setMark] = useState<{ x: number; y: number } | null>(null);
   const reference = useRef<{ cameraId: string; at: number; reading: BoundaryReading } | null>(null);
+  const previousReading = useRef<BoundaryReading | null>(null);
   const [message, setMessage] = useState("เลือกจุดตัดขอบน้ำ/เสาอ้างอิงในภาพเพื่อเริ่มเทียบ ไม่แสดงระดับน้ำเป็นเมตร");
   const [baselineImage, setBaselineImage] = useState<string | null>(null);
   const frame = useWhepFrame(camera?.id ?? "none", camera?.embedUrl ? camera.embedUrl.replace(/\/?$/, "/") + "whep" : undefined, enabled && camera?.status !== "offline");
@@ -67,6 +68,8 @@ function CameraSession({ camera, picker, onSignal, onShowOnMap }: {
         return;
       }
       const reading = readMarkedBoundary(pixels.data, pixels.w, pixels.h, mark);
+      const previous = previousReading.current;
+      previousReading.current = reading;
       setReading(reading);
       if (!reading) { setMessage("แสง/ขอบภาพไม่ชัด — CV ประเมินไม่ได้ ให้ดูภาพสดและยืนยันภาคสนาม"); return; }
       if (!reference.current || reference.current.cameraId !== cameraId) {
@@ -74,7 +77,8 @@ function CameraSession({ camera, picker, onSignal, onShowOnMap }: {
         setComparison({ state: "reference", receivedAt: current.capturedAt });
         setMessage("บันทึกภาพอ้างอิงแล้ว รอภาพถัดไป (~1 นาที) — ไม่ถือว่าภาพแรกเป็นสภาพปกติ"); return;
       }
-      const state = compareBoundary(reference.current.reading, reading, current.capturedAt - reference.current.at);
+      const state = compareBoundary(reference.current.reading, reading, current.capturedAt - reference.current.at, previous);
+      if (state === "unknown" || state === "repeat") setReading(null);
       const labels = { unknown: "ภาพ/แสงเปลี่ยน หรืออ้างอิงหมดอายุ — ประเมินไม่ได้ ตั้งอ้างอิงใหม่", repeat: "ภาพซ้ำ — อาจเป็นภาพค้าง ไม่ใช้ยืนยันว่าน้ำคงที่", "inspect-rise": "ขอบภาพสูงขึ้น ≥4% ของความสูงภาพ — ให้เจ้าหน้าที่เปิดภาพสดตรวจยืนยันว่าเป็นน้ำ", "no-significant-change": "ไม่พบการเปลี่ยนขอบภาพถึงเกณฑ์ — ไม่ใช่การยืนยันว่าปลอดภัย" };
       setComparison({
         state: state === "repeat" || state === "unknown" ? "unavailable" : state,
@@ -98,6 +102,7 @@ function CameraSession({ camera, picker, onSignal, onShowOnMap }: {
 
   const clearReference = () => {
     reference.current = null;
+    previousReading.current = null;
     setReading(null);
     setComparison(null);
     setBaselineImage(null);

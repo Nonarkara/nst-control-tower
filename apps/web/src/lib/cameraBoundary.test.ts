@@ -34,3 +34,25 @@ it("rejects invalid marks and non-finite comparison inputs", () => {
   expect(compareBoundary(r, r, NaN)).toBe("unknown");
   expect(compareBoundary(r, { ...r, y: NaN }, 60_000)).toBe("unknown");
 });
+
+it("rejects clipping around the marked edge even when the rest of the scene is midtone", () => {
+  expect(readMarkedBoundary(image(60, 75, 255), 100, 100, { x: .5, y: .6 })).toBeNull();
+  expect(readMarkedBoundary(image(60, 34, 82), 100, 100, { x: .5, y: .6 })).not.toBeNull();
+});
+
+it("withdraws a previous rise indication if later receipts repeat the changed frame", () => {
+  const mark = { x: .5, y: .6 };
+  const reference = readMarkedBoundary(image(60), 100, 100, mark)!;
+  const changed = readMarkedBoundary(image(55), 100, 100, mark)!;
+  expect(compareBoundary(reference, changed, 60_000, reference)).toBe("inspect-rise");
+  expect(compareBoundary(reference, changed, 120_000, changed)).toBe("repeat");
+});
+
+it("withholds a rise when a narrow white reflection moves the apparent edge", () => {
+  const data = image(60);
+  for (let y = 52; y < 55; y++) for (let x = 42; x < 58; x++) {
+    const offset = (y * 100 + x) * 4;
+    data.fill(255, offset, offset + 3);
+  }
+  expect(readMarkedBoundary(data, 100, 100, { x: .5, y: .6 })).toBeNull();
+});

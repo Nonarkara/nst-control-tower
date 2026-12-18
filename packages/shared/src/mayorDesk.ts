@@ -51,6 +51,8 @@ export interface DeskPart {
    *  most relevant first. A compartment that has room must hold content,
    *  not padding. */
   evidence: string[];
+  /** The same readings in English. Older snapshots may only have Thai. */
+  evidenceEn?: string[];
   sourceTh: string;
   sourceEn: string;
   /** When the thing was observed. Null when the part could not be read. */
@@ -63,6 +65,7 @@ export interface DeskPart {
    *  own reading of a threshold. A declaration outranks our measurement at
    *  the same level: it is the authority's own call about its own station. */
   headlineTh?: string;
+  headlineEn?: string;
   declared?: boolean;
   sourceFetchedAt?: string;
   sourceTier?: SourceMeta["fallbackTier"];
@@ -170,10 +173,11 @@ export function buildDeskAnswer(parts: DeskPart[]): DeskAnswer {
     // exclusions stay in the source paragraph and missing count, not twice
     // in the headline. This also works with retained pre-headline payloads.
     const headline = top.headlineTh ?? (top.key === "rain" && top.kind === "measured" ? top.th.split(" · ")[0] : top.th);
+    const headlineEn = top.headlineEn ?? (top.key === "rain" && top.kind === "measured" ? top.en.split(" · ")[0] : top.en);
     return {
       level: top.level,
       th: `${top.titleTh}: ${headline}${others ? ` · และอีก ${others} สัญญาณ` : ""}`,
-      en: `${top.titleEn}: ${top.en}${others ? ` · and ${others} more signal${others > 1 ? "s" : ""}` : ""}`,
+      en: `${top.titleEn}: ${headlineEn}${others ? ` · and ${others} more signal${others > 1 ? "s" : ""}` : ""}`,
       missing,
     };
   }
@@ -210,7 +214,7 @@ export function ageMayorDesk(desk: MayorDesk, now: number): MayorDesk {
       if (part.sourceTier === "live" && sourceAge > 60_000) return {...part, sourceTier:"cache" as const, sourceCoverage: sourceCoverage && {...sourceCoverage, tier:"cache"}, coverageIncomplete:true};
       return sourceCoverage === part.sourceCoverage ? part : { ...part, sourceCoverage };
     }
-    return {...part, sourceCoverage, level:"unknown" as const, headlineTh:undefined, declared:false, coverageIncomplete:true,
+    return {...part, sourceCoverage, level:"unknown" as const, headlineTh:undefined, headlineEn:undefined, declared:false, coverageIncomplete:true,
       th:`ยังยืนยันข้อมูลปัจจุบันไม่ได้ — ข้อมูลเดิม: ${part.th}`,
       en:`Current conditions unconfirmed — previous evidence: ${part.en}`};
   });
@@ -218,7 +222,12 @@ export function ageMayorDesk(desk: MayorDesk, now: number): MayorDesk {
   return {...desk, parts, level:answer.level, answerTh:answer.th, answerEn:answer.en, missing:answer.missing};
 }
 
-export function mayorDeskAction(desk: MayorDesk): string {
+export function mayorDeskAction(desk: MayorDesk, language: "th" | "en" = "th"): string {
+  if (language === "en") {
+    if (desk.level === "critical" || desk.level === "alert") return "Contact the emergency duty team now. Confirm the affected stations with field staff and check instructions from the responsible authority.";
+    if (desk.missing || desk.level === "unknown") return "Confirm missing evidence with duty and field teams. Check the latest official notices. Treat uncovered areas as unknown.";
+    return "Keep checking stations and the latest official notices. Ask field teams to confirm conditions in risk areas. Station readings describe their own locations.";
+  }
   if (desk.level === "critical" || desk.level === "alert") return "ประสานเวรป้องกันและบรรเทาสาธารณภัยทันที ตรวจยืนยันสถานีที่เตือนกับทีมภาคสนาม และตรวจคำสั่งจากหน่วยงานเจ้าของพื้นที่";
   if (desk.missing || desk.level === "unknown") return "ยืนยันข้อมูลที่ขาดกับเวรและทีมภาคสนาม ตรวจประกาศล่าสุด — ข้อมูลไม่ครบไม่ใช่การยืนยันว่าปลอดภัย";
   return "ให้เวรติดตามสถานีและประกาศล่าสุดต่อเนื่อง ยืนยันพื้นที่เสี่ยงกับทีมภาคสนาม — ระดับสถานีไม่ยืนยันสภาพทุกถนน";

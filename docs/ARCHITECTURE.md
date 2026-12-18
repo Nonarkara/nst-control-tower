@@ -170,7 +170,8 @@ building GeoJSON on restart.
 - Local development uses `apps/api/src/dev.ts` by default.
   Set `NST_API_RUNTIME=worker` for an explicit local Wrangler run.
   Existing listeners are left alone. Use `NST_WEB_PORT` and `NST_API_PORT`
-  for a second checkout. A stale `VITE_API_BASE_URL` has no effect in Vite
+  for a second checkout. The individual web and API scripts are for isolated
+  component work and omit the paired startup check. A stale `VITE_API_BASE_URL` has no effect in Vite
   development. Production builds retain their API configuration, and production
   normally serves the API from Cloudflare Workers. The separate long-lived
   Node entry remains in `apps/api/src/node.ts`.
@@ -209,3 +210,17 @@ others are still usable. Back-to-back readiness probes make additional
 upstream requests. If both HII paths fail, use clearly labelled last-good
 evidence while it is available and verify current conditions with the source
 owner. The Node launcher holds the two last-good snapshots in memory for the current process. Leave the established relay in place during a development exercise.
+
+## Camera review and calibration
+
+The water-camera watch records the browser receipt time. A directory listing
+does not verify delivery, and repeat receipts can contain a frozen image.
+A clipped reflection around the selected boundary, a scene change, or a
+repeated frame can make the comparison unavailable. Use a live view and
+field confirmation when the image cannot support a comparison.
+
+Any future depth estimate needs a fixed camera position, documented datum
+and surveyed reference elevations, paired gauge observations and camera
+frames, and validation on separate day, night, rain, glare and occlusion
+examples. Require a fresh reference after camera movement. Keep pixel
+displacement separate from any depth measurement until those checks pass.

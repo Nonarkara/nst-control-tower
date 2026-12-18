@@ -22,15 +22,17 @@ const basin: BasinWaterBalance = {
 export const test = base.extend({
   page: async ({ page, baseURL }, use) => {
     await stubHiiSurvey(page);
+    const expectedOrigin = process.env.PLAYWRIGHT_PREVIEW
+      ? "https://nst-control-tower-api.drnon.workers.dev"
+      : new URL(baseURL!).origin;
+    const wrongOrigins = new Set<string>();
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/") && url.origin !== expectedOrigin) wrongOrigins.add(url.origin);
+    });
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
-      const expectedOrigin = process.env.PLAYWRIGHT_PREVIEW
-        ? "https://nst-control-tower-api.drnon.workers.dev"
-        : new URL(baseURL!).origin;
-      if (url.origin !== expectedOrigin) {
-        await route.abort();
-        throw new Error('Unexpected NST API origin: ' + url.origin + ' (expected ' + expectedOrigin + ')');
-      }
+      if (url.origin !== expectedOrigin) return route.abort();
       const path = url.pathname;
       let body: unknown = {
         features: [], items: [], events: [], count: 0,
@@ -52,6 +54,7 @@ export const test = base.extend({
       headers: { "Access-Control-Allow-Origin": "*" },
     }));
     await use(page);
+    expect([...wrongOrigins], "Unexpected NST API origins").toEqual([]);
   },
 });
 export { expect };

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { floodSourceCoverage, floodSourceStatus, hasRainReading, hasRiverReading } from "@nst/shared";
 import type { RelayResponse } from "./floodDashRelay.js";
 vi.mock("./floodDashRelay.js", async importOriginal => ({
   ...await importOriginal<typeof import("./floodDashRelay.js")>(),
@@ -88,4 +89,27 @@ it("reports both sources unavailable when the relay and both direct requests fai
     expect(feeds.water).toMatchObject({ features: [], meta: { fallbackTier: "unavailable" } });
     expect(feeds.rain).toMatchObject({ features: [], meta: { fallbackTier: "unavailable" } });
   } finally { vi.unstubAllGlobals(); }
+});
+
+it("moves retained rain through observation expiry and live recovery without borrowing the river clock", async () => {
+  const old = new Date(now - 119 * 60_000).toISOString();
+  vi.mocked(fetchRelay)
+    .mockResolvedValueOnce({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, relayFromCache: true,
+      water: [water], rain: [{ ...rain, obs_time: old, age_min: 119 }] })
+    .mockResolvedValueOnce({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, water: [water], rain: [rain] });
+
+  const retained = await fetchFloodObservations();
+  const riverCoverage = floodSourceCoverage(retained.water.features, hasRiverReading, retained.water.meta.fallbackTier);
+  const rainCoverage = floodSourceCoverage(retained.rain.features, hasRainReading, retained.rain.meta.fallbackTier);
+  expect(rainCoverage.observations).toEqual([old]);
+  expect(floodSourceStatus(rainCoverage, now)).toMatchObject({ state: "retained", oldestMinutes: 119 });
+  const afterExpiry = now + 2 * 60_000;
+  expect(floodSourceStatus(rainCoverage, afterExpiry)).toMatchObject({ state: "historical", usable: 0 });
+  expect(floodSourceStatus(riverCoverage, afterExpiry)).toMatchObject({ state: "retained", usable: 1 });
+
+  vi.setSystemTime(afterExpiry);
+  const recovered = await fetchFloodObservations();
+  const recoveredCoverage = floodSourceCoverage(recovered.rain.features, hasRainReading, recovered.rain.meta.fallbackTier);
+  expect(recoveredCoverage.observations).toEqual([observation]);
+  expect(floodSourceStatus(recoveredCoverage, afterExpiry)).toMatchObject({ state: "current", usable: 1 });
 });

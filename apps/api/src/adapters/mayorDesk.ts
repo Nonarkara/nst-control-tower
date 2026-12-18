@@ -140,6 +140,12 @@ function trendTh(gauge: { trend: string; levelPrev?: number | null }): string {
   return gauge.trend === "stable" && gauge.levelPrev != null && Number.isFinite(gauge.levelPrev) ? "ทรงตัว" : "ไม่ยืนยันแนวโน้ม (ไม่มีค่าก่อนหน้า)";
 }
 
+function trendEn(gauge: Parameters<typeof trendTh>[0]): string {
+  if (gauge.trend === "rising") return "Rising";
+  if (gauge.trend === "falling") return "Falling";
+  return gauge.trend === "stable" && Number.isFinite(gauge.levelPrev) ? "Steady" : "Trend unconfirmed";
+}
+
 export function riverPart(
   gauges: Array<{ id: string; name: string; stationCode?: string | null; diffFromBank: number | null; trend: string; levelPrev?: number | null; observedAt: string }>,
   now: number,
@@ -171,6 +177,9 @@ export function riverPart(
   const name = `${top.g.name}${top.g.stationCode ? ` (${top.g.stationCode})` : ""}`;
   const level = riverLevel(top.freeboard);
   const trend = trendTh(top.g);
+  const distanceEn = top.freeboard! <= 0
+    ? fmt(-top.freeboard!, 2) + " m at/above bank"
+    : fmt(top.freeboard!, 2) + " m below bank";
   const distance = top.freeboard! <= 0
     ? `เหนือ/ถึงตลิ่ง ${fmt(-top.freeboard!, 2)} ม.`
     : `เหลือถึงตลิ่ง ${fmt(top.freeboard!, 2)} ม.`;
@@ -186,11 +195,17 @@ export function riverPart(
     ...RIVER,
     level,
     coverageIncomplete: ungraded > 0 || current.length < gauges.length,
+    headlineEn: name + " " + distanceEn + " · " + trendEn(top.g),
     headlineTh: `${name} ${distance} · ${trend}`,
     th: `${lead} · ${trend} · ${coverage}${ungradedNote}`,
     evidence: graded.slice(0, 3).map(x =>
       `${x.g.name}${x.g.stationCode ? ` (${x.g.stationCode})` : ""} — ${x.freeboard! <= 0 ? `เหนือ/ถึงตลิ่ง ${fmt(-x.freeboard!, 2)} ม.` : `เหลือถึงตลิ่ง ${fmt(x.freeboard!, 2)} ม.`} · ${trendTh(x.g)}`),
-    en: `${near.length ? `${near.length} gauge(s) at/near the bank — ` : level === "watch" ? "Inside 30 cm of the bank is not reached, but closest " : "No reporting gauge near the bank · closest "}${name} ${top.freeboard! <= 0 ? `${fmt(-top.freeboard!, 2)} m above bank` : `${fmt(top.freeboard!, 2)} m below bank`} · ${coverageEn}${ungradedNoteEn}`,
+    evidenceEn: graded.slice(0, 3).map(({g, freeboard}) => {
+      const name = g.name + (g.stationCode ? " (" + g.stationCode + ")" : "");
+      const distance = freeboard! <= 0 ? fmt(-freeboard!, 2) + " m at/above bank" : fmt(freeboard!, 2) + " m below bank";
+      return name + " — " + distance + " · " + trendEn(g);
+    }),
+    en: `${near.length ? `${near.length} gauge(s) at/near the bank — ` : level === "watch" ? "Inside 30 cm of the bank is not reached, but closest " : "No reporting gauge near the bank · closest "}${name} ${distanceEn} · ${coverageEn}${ungradedNoteEn}`,
     observedAt: top.g.observedAt,
   };
 }
@@ -199,6 +214,10 @@ export function riverPart(
  * The official layer: the authority's own alert tier, and the water's
  * distance from the authority's own per-station alert level.
  */
+function dwrTierEn(status: number): string {
+  return status === 3 ? "critical" : status === 2 ? "prepare" : "watch";
+}
+
 export function officialPart(
   stations: Array<{ id: string; name: string; amphoe: string; type: string; status: number; statusKnown?: boolean; waterLevel: number | null; alertMax: number | null; observedAt: string; stale: boolean }>,
   now: number,
@@ -226,7 +245,8 @@ export function officialPart(
       coverageIncomplete: classified.length < stations.length,
       th: `DWR ประกาศเตือน ${alerting.length} สถานี — ระดับ${tier} · ${top.name} (${top.amphoe})`,
       evidence: alerting.slice(0, 3).map(a => `${a.name} (${a.amphoe}) — ระดับ${a.status === 3 ? "วิกฤติ" : a.status === 2 ? "เตรียมพร้อม" : "เฝ้าระวัง"}`),
-      en: `DWR has declared an alert on ${alerting.length} station(s) — tier ${tier} · ${top.name} (${top.amphoe})`,
+      evidenceEn: alerting.slice(0, 3).map(a => a.name + " (" + a.amphoe + ") — " + dwrTierEn(a.status)),
+      en: `DWR has declared an alert on ${alerting.length} station(s) — ${dwrTierEn(top.status)} · ${top.name} (${top.amphoe})`,
       observedAt: top.observedAt,
     };
   }
@@ -274,6 +294,10 @@ export function officialPart(
     // first; historical rows stay labeled and cannot drive the headline.
     evidence: evidence.map(r =>
       `${r.s.name} (${r.s.amphoe}) — ${r.margin <= 0 ? `ถึง/เกินเกณฑ์ ${fmt(Math.abs(r.margin), 2)} ม.` : `เหลือ ${fmt(r.margin, 2)} ม.`}${!fresh.includes(r) ? " · ล้าสมัย/เวลาไม่พร้อม" : ""}`),
+    evidenceEn: evidence.map(r => {
+      const margin = r.margin <= 0 ? fmt(Math.abs(r.margin), 2) + " m at/above alert level" : fmt(r.margin, 2) + " m to alert level";
+      return r.s.name + " (" + r.s.amphoe + ") — " + margin + (fresh.includes(r) ? "" : " · Old or unknown time");
+    }),
     en: closest && margin != null
       ? margin <= 0
         ? `Water is at or over DWR's own alert level at ${closest.name} (${closest.amphoe}) — no declared DWR alert in current reporting stations${coverageEn}`
@@ -312,6 +336,8 @@ export function rainPart(
     evidence: [...withRain].sort((a, b) => (b.rain24h as number) - (a.rain24h as number)).slice(0, 3)
       .map(r => `${r.name} (${r.amphoe}) — ${fmt(r.rain24h as number)} มม./24 ชม.`),
     th: `มากสุด ${fmt(wettest.rain24h as number)} มม./24 ชม. ที่ ${wettest.name} (${wettest.amphoe}) · ฝนหนัก ${heavy} สถานี${veryHeavy ? ` (หนักมาก ${veryHeavy})` : ""} · ${withRain.length}/${stations.length} สถานีในชุดข้อมูล: ฝน 24 ชม. วัดภายใน 2 ชม.`,
+    evidenceEn: [...withRain].sort((a, b) => b.rain24h! - a.rain24h!).slice(0, 3)
+      .map(r => r.name + " (" + r.amphoe + ") — " + fmt(r.rain24h!) + " mm/24 h"),
     en: `Wettest ${fmt(wettest.rain24h as number)} mm/24 h at ${wettest.name} (${wettest.amphoe}) · heavy rain at ${heavy} station(s)${veryHeavy ? ` (very heavy ${veryHeavy})` : ""} · ${withRain.length}/${stations.length} returned stations: 24 h rain observed within 2 h`,
     observedAt: wettest.observedAt,
   };
@@ -342,6 +368,8 @@ export function forecastPart(
     evidence: [...usable].sort((a, b) => (b.rain24hMm as number) - (a.rain24hMm as number)).slice(0, 3)
       .map(p => `${p.nameTh} — ${fmt(p.rain24hMm as number, 0)} มม./24 ชม.`),
     th: `คาดมากสุด ${fmt(wettest.rain24hMm as number, 0)} มม./24 ชม. ที่ ${wettest.nameTh} — แบบจำลอง ไม่ใช่ฝนที่วัดและไม่ใช่การพยากรณ์น้ำท่วมรายถนน`,
+    evidenceEn: [...usable].sort((a, b) => b.rain24hMm! - a.rain24hMm!).slice(0, 3)
+      .map(p => p.nameTh + " — " + fmt(p.rain24hMm!, 0) + " mm/24 h"),
     en: `Forecast up to ${fmt(wettest.rain24hMm as number, 0)} mm/24 h at ${wettest.nameTh} — a model, not measured rain and not a street flood forecast`,
     observedAt: fetchedAt,
   };

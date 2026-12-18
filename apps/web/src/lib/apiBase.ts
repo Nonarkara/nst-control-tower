@@ -11,7 +11,9 @@ function normalizeBase(raw: string | undefined): string {
 
 function hostOf(base: string): string | null {
   try {
-    return new URL(base).host.toLowerCase();
+    const parsed = new URL(base);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.hostname.toLowerCase().replace(/\.$/, "");
   } catch {
     return null;
   }
@@ -35,7 +37,7 @@ export function resolveApiBase(
   if (development) return "";
 
   const base = normalizeBase(raw);
-  if (!base || isSiblingOperatorHost(base)) {
+  if (!hostOf(base) || isSiblingOperatorHost(base)) {
     return NST_API_BASE;
   }
 
