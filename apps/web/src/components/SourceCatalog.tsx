@@ -10,7 +10,7 @@ import {
 import { FloodSourceDetails, type FloodSources } from "./FloodSourceDetails";
 import { Dialog } from "./Dialog";
 
-const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
+import { API_BASE } from "../lib/apiBase";
 
 interface HealthPayload {
   system: { status: string; healthy: number; degraded: number; down: number; total: number };

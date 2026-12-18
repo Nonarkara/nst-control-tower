@@ -80,6 +80,7 @@ type Bindings = {
   ENVIRONMENT?: string;
   /** Commit the worker was deployed from (set by CI: wrangler deploy --var GIT_SHA:…). */
   GIT_SHA?: string;
+  NST_DEV_SESSION?: string;
   GEMINI_API_KEY?: string;
   OLLAMA_BASE_URL?: string;
   OLLAMA_MODEL?: string;
@@ -213,6 +214,9 @@ app.get("/api/sources", (c) => c.json({ sources: SOURCE_CATALOG }));
 app.get("/api/health", (c) =>
   c.json({
     ok: true,
+    service: "nst-control-tower-api",
+    provinceCode: "80",
+    ...(c.env.NST_DEV_SESSION ? { devSession: c.env.NST_DEV_SESSION } : {}),
     scope: "process-liveness; use /api/health/flood-readiness for flood-feed availability",
     at: new Date().toISOString(),
     env: c.env.ENVIRONMENT ?? "unknown",

@@ -160,9 +160,20 @@ building GeoJSON on restart.
 
 ## Runtime & tests
 
-- The API runs as a Cloudflare Worker in production, and as a long-lived Node process
-  (`apps/api/src/node.ts`) for local development — the same adapters, cache, and twin
-  store work in both.
+- On the Studio, open the checkout under `~/Projects/dashboards/NST`. Install with
+  `pnpm install --frozen-lockfile`, then use `pnpm dev` or `Start NST.command`.
+  Vite serves `http://127.0.0.1:5173` by default and sends every dashboard API
+  request through its loopback proxy. The launcher verifies the API's NST identity,
+  province code, runtime, Git revision and session through that proxy. The
+  health check reports the checked-out commit. Uncommitted edits require a
+  separate Git status check. Keep the portable Air checkout for recovery.
+- Local development uses `apps/api/src/dev.ts` by default.
+  Set `NST_API_RUNTIME=worker` for an explicit local Wrangler run.
+  Existing listeners are left alone. Use `NST_WEB_PORT` and `NST_API_PORT`
+  for a second checkout. A stale `VITE_API_BASE_URL` has no effect in Vite
+  development. Production builds retain their API configuration, and production
+  normally serves the API from Cloudflare Workers. The separate long-lived
+  Node entry remains in `apps/api/src/node.ts`.
 - `pnpm tsc --noEmit` type-checks the whole repo (note: passing `tsc --noEmit` does not
   guarantee the strict build — `tsc -b` — also passes; both are run in CI).
 - `pnpm --filter @nst/shared test` / `@nst/api test` / `@nst/web test` run the unit

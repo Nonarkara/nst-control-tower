@@ -20,10 +20,18 @@ const basin: BasinWaterBalance = {
  * API adapter contracts are covered by the API suite.
  */
 export const test = base.extend({
-  page: async ({ page }, use) => {
+  page: async ({ page, baseURL }, use) => {
     await stubHiiSurvey(page);
     await page.route("**/api/**", async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const url = new URL(route.request().url());
+      const expectedOrigin = process.env.PLAYWRIGHT_PREVIEW
+        ? "https://nst-control-tower-api.drnon.workers.dev"
+        : new URL(baseURL!).origin;
+      if (url.origin !== expectedOrigin) {
+        await route.abort();
+        throw new Error('Unexpected NST API origin: ' + url.origin + ' (expected ' + expectedOrigin + ')');
+      }
+      const path = url.pathname;
       let body: unknown = {
         features: [], items: [], events: [], count: 0,
         meta: { source: "smoke-fixture", fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "unavailable", note: "No upstream data in UI smoke tests" },

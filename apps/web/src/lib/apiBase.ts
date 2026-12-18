@@ -27,15 +27,15 @@ function isSiblingOperatorHost(base: string): boolean {
   return host === "nonarkara.org" || host.endsWith(".nonarkara.org") || host.endsWith(".drnon.workers.dev");
 }
 
-export function resolveApiBase(raw: string | undefined = import.meta.env.VITE_API_BASE_URL): string {
+export function resolveApiBase(
+  raw: string | undefined = import.meta.env.VITE_API_BASE_URL,
+  development = import.meta.env.DEV,
+): string {
+  // A local browser always uses its own Vite proxy, even with a copied build-time override.
+  if (development) return "";
+
   const base = normalizeBase(raw);
-  const isLegacy = isSiblingOperatorHost(base);
-
-  if (import.meta.env.DEV && (!base || isLegacy)) {
-    return "";
-  }
-
-  if (!base || isLegacy) {
+  if (!base || isSiblingOperatorHost(base)) {
     return NST_API_BASE;
   }
 

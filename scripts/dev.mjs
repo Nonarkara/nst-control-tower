@@ -1,4 +1,6 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -31,6 +33,21 @@ function checkPort(number) {
     server.once("error", err => reject(new Error(`Cannot bind ${host}:${number} (${err.code}). Set NST_WEB_PORT or NST_API_PORT to an available port.`)));
     server.listen(number, host, () => server.close(resolve));
   });
+}
+
+async function verifyApi(port, expected) {
+  const url = 'http://' + host + ':' + port + '/api/health';
+  const deadline = Date.now() + 30_000;
+  while (!stopping && Date.now() < deadline) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(750), cache: "no-store" }).catch(() => null);
+    if (response?.ok) {
+      const health = await response.json().catch(() => null);
+      if (health?.ok === true && Object.entries(expected).every(([key, value]) => health[key] === value)) return;
+      throw new Error('Unexpected API identity at ' + url + '. Check the web proxy and the API port.');
+    }
+    await delay(200);
+  }
+  if (!stopping) throw new Error('Could not verify the local NST API at ' + url);
 }
 
 const children = [];
@@ -70,14 +87,20 @@ try {
   ]);
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop());
-  const env = { ...process.env, NST_API_PORT: String(apiPort) };
+  const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+  const devSession = randomUUID();
+  const runtime = apiRuntime + "-dev";
+  const env = {
+    ...process.env,
+    NST_API_PORT: String(apiPort),
+    NST_DEV_REVISION: revision,
+    NST_DEV_SESSION: devSession,
+  };
   const apiArgs = apiRuntime === "worker"
-    ? ["dev", "--local", "--ip", host, "--port", String(apiPort), "--show-interactive-dev-session=false"]
+    ? ["dev", "--local", "--ip", host, "--port", String(apiPort), "--show-interactive-dev-session=false",
+       "--var", "ENVIRONMENT:" + runtime, "--var", "GIT_SHA:" + revision, "--var", "NST_DEV_SESSION:" + devSession]
     : ["watch", "src/dev.ts"];
-  for (const [cwd, bin, args] of [
-    [api, apiBin, apiArgs],
-    [web, vite, ["--host", host, "--port", String(webPort), "--strictPort"]],
-  ]) {
+  function start(cwd, bin, args) {
     const child = spawn(process.execPath, [bin, ...args], { cwd, env, stdio: "inherit", detached: process.platform !== "win32" });
     children.push(child);
     child.on("error", err => { console.error(err.message); process.exitCode = 1; stop(); });
@@ -86,7 +109,16 @@ try {
       stop();
     });
   }
+  const expected = { service: "nst-control-tower-api", provinceCode: "80", env: runtime, version: revision, devSession };
+  start(api, apiBin, apiArgs);
+  await verifyApi(apiPort, expected);
+  if (!stopping) {
+    start(web, vite, ["--host", host, "--port", String(webPort), "--strictPort"]);
+    await verifyApi(webPort, expected);
+  }
+  if (!stopping) console.log('Verified NST ' + runtime + ' ' + revision.slice(0, 12) + ' via http://' + host + ':' + webPort + '/api/health');
 } catch (err) {
   console.error(err.message);
   process.exitCode = 1;
+  stop();
 }
