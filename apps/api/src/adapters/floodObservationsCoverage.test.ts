@@ -157,3 +157,33 @@ it("confirms a trend using only timestamped measurements from the same station a
   observeGaugeTrend(later, "flooddash", now);
   expect(later).toMatchObject({ trend: "rising", trendComparedAt: observation, levelPrev: 1 });
 });
+
+it("includes FloodDash context in the first briefing and reuses it on the next request", async () => {
+  vi.mocked(fetchRelay).mockResolvedValue({ generated_at: fetchedAt, water: [water], rain: [rain] });
+  const contextFetchedAt = new Date(now).toISOString();
+  const fetch = vi.fn(async (url: string) => {
+    if (url.includes("/api/wetness")) return Response.json({
+      updated: contextFetchedAt, provinces: [{ province_code: "80", api: 408, band: "saturated" }],
+    });
+    if (url.includes("/api/rain/trend")) return Response.json({
+      generated_at: contextFetchedAt, provinces: [{ province_code: "80", ratio: 1.4, band: "steady", series: [] }],
+    });
+    if (url.includes("/api/weather/at")) return Response.json({
+      weather: { forecast: { fetched_at: contextFetchedAt, days: [{ date: "2026-10-29" }] } },
+    });
+    return new Response(null, { status: 503 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const { fetchFloodOperations } = await import("./floodOperations.js");
+  const first = (await fetchFloodOperations()).features[0];
+  expect(first.context).toMatchObject({
+    wetness: { api: 408, asOf: contextFetchedAt },
+    rainTrend: { ratio: 1.4, asOf: contextFetchedAt },
+    tmd: { fetchedAt: contextFetchedAt },
+    errors: [],
+  });
+  expect(first.gaps).not.toContain("FloodDash context unavailable");
+  const second = (await fetchFloodOperations()).features[0];
+  expect(second.context).toEqual(first.context);
+  expect(fetch.mock.calls.filter(([url]) => url.startsWith("https://flood.nonarkara.org"))).toHaveLength(3);
+});

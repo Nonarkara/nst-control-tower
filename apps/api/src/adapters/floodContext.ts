@@ -9,7 +9,7 @@ interface Trend { generated_at?: string; provinces?: { province_code: string; ra
 interface Weather { weather?: { forecast?: { fetched_at?: string; days?: NonNullable<FloodRelayContext["tmd"]>["days"] } } }
 
 export async function fetchFloodContext(): Promise<FloodRelayContext> {
-  return cachedWithStale("flood-operations-context", 300, async () => {
+  return cachedWithStale("flooddash-nst-context", 300, async () => {
     const base = "https://flood.nonarkara.org";
     const [wet, trend, weather] = await Promise.allSettled([
       fetchJsonOrThrow<Wetness>(`${base}/api/wetness`, undefined, 10_000),

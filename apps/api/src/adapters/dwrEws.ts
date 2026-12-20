@@ -15,13 +15,14 @@
  */
 
 import { hasDwrClassification, isCurrentObservation, type NormalizedFeed, type EwsStation } from "@nst/shared";
-import { cacheAgeMinutes, finishBackgroundWork, cachedWithStale as cached } from "../lib/cache.js";
+import { cacheAgeMinutes, finishBackgroundWork, hasCacheEntry, cachedWithStale as cached } from "../lib/cache.js";
 import { floodSnapshotCache } from "../lib/floodSnapshotCache.js";
 import { ageOperationalFeed } from "../lib/operationalFeed.js";
 import { fetchJsonOrThrow } from "./common.js";
 
 const URL = "https://ews.dwr.go.th/ews/web-service/stn";
 const PROVINCE_TH = "นครศรีธรรมราช";
+const EWS_CACHE_KEY = "dwr-ews";
 const TTL = 60; // shared snapshot coalesces source refreshes across cold isolates
 
 interface EwsRaw {
@@ -228,16 +229,23 @@ async function fetchEwsShared(): Promise<NormalizedFeed<EwsStation>> {
   const snapshot = await readEwsSnapshot(cache, key);
   if (snapshot.kind === "hit") {
     if (snapshot.age <= TTL*1000) return snapshot.feed;
-    // Older than the live window: serve it now, refresh in the background.
-    await finishBackgroundWork(loadEwsSnapshot(cache,key).catch(err => {console.warn("DWR background refresh failed", (err as Error).message);}), false);
-    return asSnapshot(snapshot.feed);
+    const retained = asSnapshot(snapshot.feed);
+    const refresh = loadEwsSnapshot(cache, key).catch(err => {
+      console.warn("DWR background refresh failed", (err as Error).message);
+      return retained;
+    });
+    // A warm isolate already serves its previous feed while this refresh runs.
+    // Cache the upstream result as soon as it arrives.
+    if (hasCacheEntry(EWS_CACHE_KEY)) return refresh;
+    await finishBackgroundWork(refresh, false);
+    return retained;
   }
   return loadEwsSnapshot(cache,key);
 }
 
 export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
   try {
-    return ageEwsFeed(await cached("dwr-ews", TTL, fetchEwsShared, STALE_SERVE_S, true));
+    return ageEwsFeed(await cached(EWS_CACHE_KEY, TTL, fetchEwsShared, STALE_SERVE_S, true));
   } catch (err) {
     // The origin is down. If a last-good snapshot exists, serve it — an
     // outage must not blank the official layer while its own last reading is
@@ -282,11 +290,9 @@ export async function probeEwsStations(): Promise<NormalizedFeed<EwsStation>> {
 // lost every flash-flood station for 15 minutes.
 async function fetchEwsInner(): Promise<NormalizedFeed<EwsStation>> {
     const fetchedAt = new Date().toISOString();
-    const body = new FormData();
-    body.append("action", "LoadStation");
     const raw = await fetchJsonOrThrow<EwsRaw[]>(URL, {
       method: "POST",
-      body,
+      body: new URLSearchParams({ action: "LoadStation" }),
       headers: { "User-Agent": "Mozilla/5.0" },
     }, 12_000);
     if (raw == null || !Array.isArray(raw) || raw.length === 0) {

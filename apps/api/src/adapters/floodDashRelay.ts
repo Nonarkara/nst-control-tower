@@ -282,7 +282,7 @@ export async function fetchRelayDirect(): Promise<RelayResponse> {
   return refreshRelay(cache, key);
 }
 
-export async function fetchRelay(timeoutMs = RELAY_TIMEOUT_MS): Promise<RelayResponse> {
+export async function fetchRelay({ timeoutMs = RELAY_TIMEOUT_MS, waitForRefresh = false } = {}): Promise<RelayResponse> {
   const cache = floodSnapshotCache();
   const key = new Request(RELAY_URL);
   if (cache) {
@@ -298,11 +298,16 @@ export async function fetchRelay(timeoutMs = RELAY_TIMEOUT_MS): Promise<RelayRes
         if (validShape(snapshot) && Number.isFinite(age) && age >= -5 * 60_000 && age <= RELAY_EDGE_TTL_S * 1000
           && Object.values(usableFeeds(snapshot)).some(Boolean)) {
           if (age <= RELAY_FRESH_MS) return snapshot;
-          // Keep the old snapshot if refresh fails, including an empty HTTP200.
-          await finishBackgroundWork(refreshRelay(cache, key).catch(err => {
+          const retained = {...snapshot, relayFromCache: true};
+          // A warm adapter is already refreshing in the background. Give it
+          // the new payload directly so it cannot cache this old snapshot again.
+          const refresh = refreshRelay(cache, key, timeoutMs).catch(err => {
             console.warn("floodDashRelay background refresh failed", (err as Error).message);
-          }), false);
-          return {...snapshot, relayFromCache: true};
+            return retained;
+          });
+          if (waitForRefresh) return refresh;
+          await finishBackgroundWork(refresh, false);
+          return retained;
         }
       }
     } catch (err) {
