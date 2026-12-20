@@ -25,3 +25,25 @@
 .cctv-source-preview figcaption { font-size: var(--text-xs); margin-top: var(--s-1); }
 
 .camera-water-marker:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.camera-water-watch__heading { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:var(--s-1) var(--s-3); }
+.camera-water-watch__heading h2 { margin:0; }
+.camera-water-watch__limit { color:var(--ink-2); margin-block:var(--s-1); }
+.camera-water-watch .flood-watch-actions a { display:inline-flex; align-items:center; min-height:44px; padding-block:0; }
+.camera-water-watch__limits summary { min-height:44px; align-content:center; cursor:pointer; }
+.cctv-source-preview { padding:0; }
+.cctv-modal-head { padding-bottom:var(--s-2); border-bottom:1px solid var(--line); }
+.cctv-modal-head .btn { min-height:44px; flex:none; }
+.cctv-modal-title { overflow-wrap:anywhere; }
+.cctv-modal .camera-water-watch { padding:0; }
+.cctv-modal .camera-water-watch .flood-watch-frames:has(> figure + figure) {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+@media (max-width:640px) {
+  .cctv-modal-overlay { padding:8px; }
+  .cctv-modal { box-sizing:border-box; max-height:calc(100dvh - 16px); padding:12px; }
+  .cctv-modal-head { gap:8px; }
+  .cctv-modal-head .btn kbd { display:none; }
+  .cctv-modal-title { font-size:var(--text-lg); }
+  .cctv-source-preview__actions { gap:6px; }
+}

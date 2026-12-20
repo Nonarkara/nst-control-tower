@@ -72,6 +72,13 @@ for (const width of [1440, 1024, 390]) {
     await expect(dialog.locator("iframe")).toHaveCount(0);
     const watch = dialog.getByRole("region", { name: "ตรวจภาพน้ำจากกล้อง" });
     await expect(watch.getByRole("status")).toContainText("หยุดตรวจภาพ");
+    await expect(watch.getByRole("button", { name: "เปิดรับภาพและ CV เฉพาะกล้องนี้" })).toBeFocused();
+    const limits = watch.getByText("ข้อจำกัดของการเทียบภาพ", {exact:true});
+    await watch.getByRole("link", {name: "เปิดภาพสดต้นทาง"}).press("Tab");
+    await expect(limits).toBeFocused();
+    await limits.press("Enter");
+    await expect(watch.getByText(/ยังไม่ผ่านการสอบเทียบกลางคืน/)).toBeVisible();
+    await limits.press("Enter");
     await expect(watch.getByRole("button", { name: "เปิดรับภาพและ CV เฉพาะกล้องนี้" })).toBeVisible();
     await expect(watch.locator("select")).toHaveCount(0);
     const showOnMap = watch.getByRole("button", { name: /Watch on map/ });

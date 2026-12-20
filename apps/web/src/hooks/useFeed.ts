@@ -12,6 +12,7 @@ export interface FeedState<T> {
   /** Upstream `meta.note` — explains *why* a feed is degraded (e.g. "Missing
    *  AISSTREAM_TOKEN"). Surfaced in the UI so a dead toggle is never silent. */
   note?: string;
+  source?: string;
   excludedStationCount?: number;
   retained?: boolean;
 }
@@ -189,6 +190,7 @@ export function useFeed<T>(path: string, pollMs: number, requestTimeoutMs?: numb
             prev.fallbackTier === json.meta.fallbackTier &&
             prev.ageMinutes === json.meta.ageMinutes &&
             prev.note === json.meta.note &&
+            prev.source === json.meta.source &&
             prev.excludedStationCount === json.meta.excludedStationCount &&
             !prev.retained && prev.error === null
           ) {
@@ -202,6 +204,7 @@ export function useFeed<T>(path: string, pollMs: number, requestTimeoutMs?: numb
             loadedAt: json.meta.fetchedAt,
             error: null,
             note: json.meta.note,
+            source: json.meta.source,
             excludedStationCount: json.meta.excludedStationCount,
           };
           writeLocal(path, next);

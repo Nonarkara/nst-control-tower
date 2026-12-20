@@ -63,7 +63,11 @@ test.describe("Source catalog modal", () => {
     // SourceCatalog is lazy-loaded — give the chunk time to arrive on first open.
     await expect(dialog).toBeVisible({ timeout: 15_000 });
     // Catalog row count summary is always rendered (even if /api/health hasn't returned)
-    await expect(dialog.getByText(/DATA PIPELINES/i)).toBeVisible();
+    await expect(dialog.getByRole("heading", {name: /\d+ datasets/})).toBeVisible();
+    const first = dialog.locator(".sources-list .row-btn").first();
+    await first.click();
+    await expect(first).toHaveAttribute("aria-expanded", "true");
+    await expect(dialog.locator(".sources-detail")).toBeVisible();
 
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden({ timeout: 5_000 });
@@ -418,11 +422,11 @@ test.describe("Headline language", () => {
     await stub(page);
     await page.goto("/");
     const card = page.getByRole("region", { name: "Right now" });
-    await expect(card).toContainText("water is 97% of the way", { timeout: 20_000 });
+    await expect(card).toContainText("13 cm below bank · Rising", { timeout: 20_000 });
     await page.getByRole("button", { name: /Switch to Thai/ }).click();
-    await expect(card).toContainText("น้ำอยู่ที่ 97% ของระดับตลิ่ง");
-    await expect(card).toContainText("สิ่งที่ควรทำ");
-    await expect(card).not.toContainText("Suggested action");
+    await expect(card).toContainText("13 ซม. ต่ำกว่าตลิ่ง · กำลังขึ้น");
+    await expect(card).toContainText("ยืนยันระดับน้ำกับเจ้าหน้าที่เวร");
+    await expect(card).not.toContainText("Confirm the reading with the duty officer.");
   });
 
   test("a Thai browser opens in Thai without touching the toggle", async ({ browser }) => {
@@ -430,7 +434,7 @@ test.describe("Headline language", () => {
     const page = await ctx.newPage();
     await stub(page);
     await page.goto("/");
-    await expect(page.getByRole("region", { name: "Right now" })).toContainText("สิ่งที่ควรทำ", { timeout: 20_000 });
+    await expect(page.getByRole("region", { name: "Right now" })).toContainText("ยืนยันระดับน้ำกับเจ้าหน้าที่เวร", { timeout: 20_000 });
     await ctx.close();
   });
 });

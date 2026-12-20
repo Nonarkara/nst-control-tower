@@ -34,7 +34,9 @@ export interface SituationHeadline {
   action: string;
   /** "Gauges updated 12 min ago" (+ a caveat when the feed isn't live). */
   freshness: string;
-  gauge: { name: string; lat: number; lng: number } | null;
+  gauge: WaterGauge | null;
+  /** A basin estimate has its own context and stays distinct from a gauge reading. */
+  hasEstimate?: boolean;
   camera: CctvCamera | null;
 }
 
@@ -132,7 +134,7 @@ export function buildSituationHeadline(opts: {
         detail: `ระดับน้ำ ${lvl.replace(" m", " ม.")} · ${trendTh(over.trend)}${over.amphoe ? ` · ${over.amphoe}` : ""}`,
         action: `แจ้งเตือนประชาชนริม${over.riverName || "ลำน้ำนี้"} และส่งทีมตอบสนอง ยืนยันจากกล้องที่ใกล้ที่สุด`,
         freshness,
-        gauge: { name: over.name, lat: over.lat, lng: over.lng },
+        gauge: over,
         camera: withCamera(over),
       };
     }
@@ -143,7 +145,7 @@ export function buildSituationHeadline(opts: {
       detail: `Water level ${lvl} · ${over.trend}${over.amphoe ? ` · ${over.amphoe}` : ""}`,
       action: `Warn residents along ${over.riverName || "this waterway"} and send the response team. Confirm on the nearest camera.`,
       freshness,
-      gauge: { name: over.name, lat: over.lat, lng: over.lng },
+      gauge: over,
       camera: withCamera(over),
     };
   }
@@ -178,7 +180,8 @@ export function buildSituationHeadline(opts: {
           ? `แจ้งเตือนประชาชนริม${g?.riverName || "ลำน้ำนี้"} ทันที เตรียมเครื่องสูบน้ำและทีมตอบสนอง`
           : `ให้ทีมตอบสนองของ${g?.amphoe || "อำเภอ"}เตรียมพร้อม และตรวจสอบอีกครั้งใน 1 ชั่วโมง`,
         freshness,
-        gauge: g ? { name: g.name, lat: g.lat, lng: g.lng } : null,
+        gauge: g ?? null,
+        hasEstimate: true,
         camera: g ? withCamera(g) : null,
       };
     }
@@ -195,7 +198,8 @@ export function buildSituationHeadline(opts: {
         ? `Warn residents along ${g?.riverName || "this waterway"} now; put pumps and the response team on standby.`
         : `Put the ${g?.amphoe || "district"} response team on standby and check again in 1 hour.`,
       freshness,
-      gauge: g ? { name: g.name, lat: g.lat, lng: g.lng } : null,
+      gauge: g ?? null,
+      hasEstimate: true,
       camera: g ? withCamera(g) : null,
     };
   }
@@ -214,7 +218,7 @@ export function buildSituationHeadline(opts: {
           ? "ตรวจสอบในพื้นที่และเฝ้าระวังต่อ สถานีนี้ใกล้ระดับสูงสุดมากที่สุด"
           : "ตรวจสอบกล้องที่ใกล้ที่สุดและยืนยันสภาพพื้นที่กับเจ้าหน้าที่เวรทันที",
         freshness,
-        gauge: { name: top.name, lat: top.lat, lng: top.lng },
+        gauge: byId.get(top.id) ?? null,
         camera: top.camera,
       };
     }
@@ -227,7 +231,7 @@ export function buildSituationHeadline(opts: {
         ? "Verify locally and keep watching; this gauge is closest to its limit."
         : "Check the nearest camera and confirm conditions with the duty officer now.",
       freshness,
-      gauge: { name: top.name, lat: top.lat, lng: top.lng },
+      gauge: byId.get(top.id) ?? null,
       camera: top.camera,
     };
   }

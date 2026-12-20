@@ -14,14 +14,16 @@ test("open-data workbench: hero, stats, filter, open a table", async ({ page }) 
 
   await page.goto("/data");
 
-  await expect(page.getByRole("heading", { level: 1, name: "ข้อมูลทุกชุดต้องค้นได้ ตรวจสอบได้ และพร้อมใช้ต่อ" })).toBeVisible({
+  await expect(page.getByRole("heading", { level: 1, name: "ข้อมูลเปิดนครศรีธรรมราช" })).toBeVisible({
     timeout: 20_000,
   });
   await expect(page.getByRole("link", { name: /แผนที่/ })).toHaveAttribute("href", "/");
 
+  await page.locator(".dwb-context > summary").click();
   // Stat grid
   await expect(page.getByText("Machine-readable tables")).toBeVisible();
   await expect(page.getByText("Failed to read")).toBeVisible();
+  await page.locator(".dwb-context > summary").click();
 
   // Filter: "has coordinates" chip toggles and every card left carries the COORDINATES badge
   const coords = page.getByRole("button", { name: /^มีพิกัด Has coordinates/ });
@@ -60,3 +62,20 @@ test("open-data workbench: hero, stats, filter, open a table", async ({ page }) 
 
   expect(errors, errors.join("\n")).toEqual([]);
 });
+
+for (const width of [390, 1024, 1440]) {
+  test(`workbench search and a usable first result fit the viewport at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width,height:width===390 ? 844 : 900});
+    await page.goto("/data");
+    await expect(page.getByRole("searchbox")).toBeInViewport({ratio:1});
+    await expect(page.locator(".dwb-card").first()).toBeInViewport({ratio:1});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const tabs = page.getByRole("tablist");
+    await tabs.getByRole("tab", {name: /Prepared tables/}).press("ArrowRight");
+    await expect(tabs.getByRole("tab", {name: /Full source ledger/})).toBeFocused();
+    await expect(page.locator(".dwb-ledger-item").first()).toBeInViewport();
+    await tabs.getByRole("tab", {name: /Full source ledger/}).press("Home");
+    await expect(tabs.getByRole("tab", {name: /Prepared tables/})).toBeFocused();
+    await expect(page.getByRole("combobox", {name: /Domain/})).toBeInViewport({ratio:1});
+  });
+}

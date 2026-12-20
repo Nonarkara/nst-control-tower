@@ -16,6 +16,7 @@ for (const width of [1440, 1024, 390]) {
     await openMapTools(page);
     await expect(page.locator(".map-host")).toBeVisible({ timeout: 20_000 });
     if (width <= 1100) await page.getByRole("tab", { name: /^MAP/ }).click();
+    await openMore(page);
     await page.getByRole("button", { name: "Show Wat Mahathat in 3D", exact: true }).click();
     await expect.poll(async () => page.evaluate(() => (window as unknown as { __mapCam?: { latitude: number } }).__mapCam?.latitude)).toBeCloseTo(8.4109925, 5);
     // The way back to 2D has to exist at every width. Below 1100px the shell

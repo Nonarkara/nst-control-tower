@@ -18,7 +18,7 @@ for (const width of [390,1024,1440]) test(`map entry, evidence exit and keyboard
   await expect(page.locator('.map-host')).toBeVisible({timeout:30_000});
   if(width<=1100){
     await expect(page.getByRole('tab',{name:/^MAP/})).toHaveAttribute('aria-selected','true');
-    await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('96%');
+    await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('11 ซม. ต่ำกว่าตลิ่ง');
     await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('cache');
     await page.getByRole('button',{name:'More',exact:true}).press('Tab');
     expect(await page.evaluate(()=>!!document.activeElement?.closest('[inert]'))).toBe(false);
@@ -26,12 +26,20 @@ for (const width of [390,1024,1440]) test(`map entry, evidence exit and keyboard
   await verifyMap('map');
   if(width<=1100){
     await page.getByRole('region',{name:'Water map readout'}).getByRole('button').click();
-    await expect(page.locator('#rail-left')).toBeFocused();
+    await expect(page.locator('#gauge-brief')).toBeFocused();
     await expect(page.locator('.map-area')).toHaveAttribute('inert','');
-    await expect(page.getByRole('region',{name:'Right now',exact:true})).toContainText('ยังประเมินเวลาล้นตลิ่งไม่ได้');
+    const brief = page.getByRole('region',{name:'Right now',exact:true});
+    await expect(brief).toContainText('11 ซม.');
+    await expect(brief).toContainText('กำลังขึ้น');
+    await expect(brief).toContainText('synthetic glance test');
+    await expect(brief.getByRole('link', {name:'แนวทางตรวจพื้นที่ →'})).toHaveAttribute('href','/flood-ops#duty-actions');
     await shot('brief');
     await page.getByRole('region',{name:'Right now',exact:true}).getByRole('button',{name:'ดูบนแผนที่',exact:true}).click();
     await expect(page.locator('#city-map')).toBeFocused();
+    const stationMarker = page.getByRole('button', {name: /หลักฐานสถานี.*TEST/});
+    await expect(stationMarker).toBeInViewport({ratio:1});
+    await stationMarker.click();
+    await expect(page.locator('#gauge-brief')).toBeFocused();
     await page.getByRole('tab',{name:/^LAYERS/}).click();
     await expect(page.getByRole('combobox',{name:'Advanced map views',exact:true})).toBeVisible();
     const inactive=await page.evaluate(()=>({mapBottom:document.querySelector('.map-host')!.getBoundingClientRect().bottom,navTop:document.querySelector('.mobile-nav')!.getBoundingClientRect().top}));
@@ -138,4 +146,27 @@ test("visible CCTV command walls remain operable and restore focus on exit",asyn
   await page.getByRole('button',{name:'Layers & news',exact:true}).click();
   await expect(page.locator('.cctv-cc')).toHaveCount(0);
   await expect(page.getByRole('combobox',{name:'Advanced map views',exact:true})).toBeFocused();
+});
+
+test("the base map tracks the drawing area after a resize and a panel round trip", async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto("/", {waitUntil: "domcontentloaded"});
+  const aligned = () => page.evaluate(() => {
+    const host = document.querySelector(".map-host")?.getBoundingClientRect();
+    const base = document.querySelector(".maplibregl-canvas")?.getBoundingClientRect();
+    const overlay = document.querySelector("#deckgl-overlay")?.getBoundingClientRect();
+    return !!host && !!base && !!overlay && [base, overlay].every(layer =>
+      Math.abs(layer.width - host.width) < 1 && Math.abs(layer.height - host.height) < 1
+    );
+  });
+  await expect.poll(aligned, {timeout: 20000}).toBe(true);
+  await page.getByRole("button", {name: "Layers & news", exact: true}).click();
+  await expect.poll(aligned).toBe(true);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({width: 390, height: 844});
+  await expect.poll(aligned).toBe(true);
+  await page.getByRole("tab", {name: /^LAYERS/}).click();
+  await expect.poll(aligned).toBe(true);
+  await page.getByRole("tab", {name: /^MAP/}).click();
+  await expect.poll(aligned).toBe(true);
 });

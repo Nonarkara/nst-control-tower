@@ -48,12 +48,13 @@ export function frameCityAndWorstGauge(
   gauges: readonly WaterGauge[],
   city: { lng: number; lat: number },
   viewportPx = 900,
+  headlineGauge?: WaterGauge | null,
 ): Framing | null {
-  const g = worstGauge(gauges);
-  if (!g) return null;
+  const g = headlineGauge ?? worstGauge(gauges);
+  if (!g || !Number.isFinite(g.lat) || !Number.isFinite(g.lng)) return null;
   if (distanceKm(city.lat, city.lng, g.lat, g.lng) > MAX_GAUGE_DISTANCE_KM) return null;
   const span = Math.max(Math.abs(g.lng - city.lng), Math.abs(g.lat - city.lat) * 1.5, 0.005) * PADDING;
-  const zoom = Math.log2((360 * viewportPx) / (256 * span));
+  const zoom = Math.log2((360 * Math.max(160, viewportPx)) / (256 * span));
   return {
     lng: (g.lng + city.lng) / 2,
     lat: (g.lat + city.lat) / 2,

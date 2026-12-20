@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary:first-of-type, [tabindex]:not([tabindex="-1"])';
 
 /**
  * Traps keyboard focus within the referenced container while `active` is true.
@@ -22,7 +22,7 @@ export function useFocusTrap(active: boolean) {
     const el = ref.current;
     const focusable = () =>
       Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (n) => !n.closest("[inert]") && getComputedStyle(n).display !== "none",
+        (n) => !n.closest("[inert]") && n.getClientRects().length > 0 && getComputedStyle(n).visibility === "visible",
       );
 
     // Move initial focus to the first focusable element

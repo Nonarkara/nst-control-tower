@@ -13,6 +13,7 @@ import type { StatusLevel } from "../lib/status";
 import { STATUS } from "../lib/status";
 import { PanelHeader } from "./PanelHeader";
 import { Hotlines } from "./Hotlines";
+import { useLocale } from "../hooks/useLocale";
 
 interface Props {
   rows: EvacRow[];
@@ -66,8 +67,6 @@ const TIER: Record<Exclude<EvacTier, "calm">, { level: StatusLevel; en: string; 
   watch: { level: "watch", en: "WATCH", th: "เฝ้าระวัง" },
 };
 
-const LIST_LIMIT = 10;
-
 function fmt(n: number | null): string {
   return n == null ? "—" : n.toLocaleString();
 }
@@ -111,12 +110,13 @@ function Row({ row, onFocus, onOpenCamera }: { row: EvacRow; onFocus: Props["onF
 }
 
 export function EvacuationPanel({ rows, summary, loading, years, onFocus, onOpenCamera, coverage, ageMinutes, fallbackTier }: Props) {
+  const thai = useLocale().locale === "th";
   const listed = rows.filter((r) => r.tier !== "calm");
-  const shown = listed.slice(0, LIST_LIMIT);
+  const preview = listed.slice(0, 3);
   return (
     <section className="panel" aria-label="Who to move first">
       <PanelHeader
-        title="WHO TO MOVE FIRST · ใครต้องย้ายก่อน"
+        title={thai ? "ลำดับตรวจสอบหมู่บ้าน" : "Village priorities"}
         ageMinutes={ageMinutes}
         fallbackTier={fallbackTier}
         source="data.go.th·thaiwater·ews"
@@ -125,31 +125,40 @@ export function EvacuationPanel({ rows, summary, loading, years, onFocus, onOpen
         <p className="note">Loading the village flood-risk register…</p>
       ) : (
         <>
-          <Coverage coverage={coverage} />
-          <p className="note">Proximity screening only: nearby stations can be in a different catchment. Confirm village conditions and evacuation decisions with the responsible local authority.</p>
-          <p className="stat-line">
-            <span className="stat-line__value num" style={summary.moveNow > 0 ? { color: STATUS.critical.color } : undefined}>
-              {summary.moveNow}
-            </span>
-            <span className="stat-line__label">
-              villages needing urgent local assessment{summary.moveNow > 0 ? ` · ~${fmt(summary.needHelpMoveNow)} bedridden/homebound people in them` : ""}
-              {" · "}{summary.getReady} get ready · {summary.watch} watch
-            </span>
+          <p className="note">
+            <strong>{thai ? `${summary.moveNow} หมู่บ้านต้องเร่งตรวจ` : `${summary.moveNow} villages needing urgent local assessment`}</strong>
+            {summary.moveNow > 0 && (thai
+              ? ` · ผู้ป่วยติดเตียงหรือผู้ที่ช่วยตัวเองไม่ได้ราว ${fmt(summary.needHelpMoveNow)} คน`
+              : ` · ~${fmt(summary.needHelpMoveNow)} bedridden/homebound residents`)}
+            {thai ? ` · เตรียมพร้อม ${summary.getReady} · เฝ้าระวัง ${summary.watch}` : ` · ${summary.getReady} to prepare · ${summary.watch} to watch`}
           </p>
-          {shown.length === 0 ? (
+          <p className="note">{thai
+            ? "สถานีใกล้หมู่บ้านอาจอยู่คนละลุ่มน้ำ ให้ยืนยันสภาพพื้นที่และการอพยพกับเจ้าหน้าที่ท้องถิ่น"
+            : "Nearby stations can be in a different catchment. Confirm village conditions and evacuation decisions with the responsible local authority."}</p>
+          {preview.length === 0 ? (
             <p className="note">
               {coverage.rivers === 0
                 ? `No village shows a signal — but river gauges are offline, so this list cannot see river flooding. ${rows.length} villages on the register.`
                 : `No at-risk village has a live flood signal nearby, and none is in its flood season. ${rows.length} villages on the register are checked every time the gauges update.`}
             </p>
           ) : (
-            <ol className="evac-list">
-              {shown.map((r) => (
-                <Row key={r.village.code} row={r} onFocus={onFocus} onOpenCamera={onOpenCamera} />
-              ))}
-            </ol>
+            <>
+              <ol className="evac-preview">{preview.map(row => (
+                <li key={row.village.code}>
+                  <strong lang="th">{villageLabel(row.village)}</strong>
+                  {" · "}{TIER[row.tier as Exclude<EvacTier, "calm">][thai ? "th" : "en"]}
+                  {row.signals[0] && <> · {row.signals[0].text}</>}
+                </li>
+              ))}</ol>
+              <details className="evac-priorities-list">
+                <summary>Ranked villages ({listed.length}) · รายชื่อหมู่บ้าน</summary>
+                <ol className="evac-list">
+                  {listed.map(row => <Row key={row.village.code} row={row} onFocus={onFocus} onOpenCamera={onOpenCamera} />)}
+                </ol>
+              </details>
+            </>
           )}
-          {listed.length > LIST_LIMIT && <p className="note">+{listed.length - LIST_LIMIT} more villages on the map (coloured dots).</p>}
+          <Coverage coverage={coverage} />
           <Hotlines />
         </>
       )}

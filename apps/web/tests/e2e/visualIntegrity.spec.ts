@@ -62,6 +62,7 @@ for (const width of [1440, 1024, 390]) {
     if (width === 1440) {
       await openMore(page);
       await page.getByRole("button", { name: "Open source catalog" }).click();
+      await page.getByText("Catalogue counts", { exact: true }).click();
       const domains = page.locator(".sources-domains .sources-domain");
       await expect(domains.first()).toBeVisible();
       const marks = await domains.evaluateAll(items => items.map(el => ({

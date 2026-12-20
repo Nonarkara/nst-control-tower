@@ -7,7 +7,7 @@
 .term-head a, .term-flip { display: inline-flex; align-items: center; min-height: 44px; }
 .term-flip { padding: var(--s-2) var(--s-3); border: 1px solid var(--line-2); color: var(--ink); background: var(--panel); font: inherit; }
 .term-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-4); }
-.term-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--s-6); align-items: start; max-width: 1440px; margin-inline: auto; }
+.term-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--s-6); align-items: start; max-width: 1200px; margin-inline: auto; }
 .term-grid > * { min-width: 0; }
 .term-panel { padding-block: var(--s-3); border-top: 1px solid var(--line); }
 .term-panel h2 { font-size: var(--text-xl); margin: 0 0 var(--s-3); }
@@ -23,3 +23,23 @@
 .term-news a { display: inline-block; min-height: 44px; }
 .term-news time { display: block; }
 @media (max-width: 900px) { .term-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.term-panel h2 { font-size:var(--text-lg); }
+.term-air-reading { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:2px var(--s-3); }
+.term-air-reading h3, .term-air-reading p { margin:0; }
+.term-air-reading__clock { grid-column:1 / -1; color:var(--ink-2); font-size:var(--text-sm); }
+.term-air-reading__value { text-align:right; font-size:var(--text-sm); }
+.term-air-reading__value b { font-size:var(--text-lg); }
+.term-head nav:focus-within, .term-body :focus-visible { scroll-margin-block:8px; }
+@media(max-width:420px) {
+  .term-head h1 { font-size:var(--text-lg); }
+  .term-head nav { gap:var(--s-2); }
+  .term-air-reading { grid-template-columns:minmax(0,1fr); }
+  .term-air-reading__value { text-align:start; }
+}
+
+@media(min-width:901px) {
+  .term-grid > section[aria-label="Water and air summary"] { grid-column:2; grid-row:1 / span 2; }
+  .term-news { grid-column:1; grid-row:2; }
+  .term-grid { grid-template-rows:auto 1fr; }
+}

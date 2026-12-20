@@ -12,27 +12,31 @@ export interface CameraWaterSignal {
 }
 
 export function CameraWaterWatch({
-  cameras, compact = false, onSignal, onShowOnMap,
+  cameras, compact = false, onSignal, onShowOnMap, onReturn, returnLabel,
 }: {
   cameras: CctvCamera[];
   compact?: boolean;
   onSignal?: (signal: CameraWaterSignal | null) => void;
   onShowOnMap?: () => void;
+  onReturn?: () => void;
+  returnLabel?: string;
 }) {
   const ordered = [...cameras].filter(c => c.category === "water").sort((a, b) => Number(b.status === "online") - Number(a.status === "online") || Number(b.name.includes("คลอง")) - Number(a.name.includes("คลอง")) || a.name.localeCompare(b.name, "th"));
   const [chosen, setChosen] = useState("");
   const camera = ordered.find(c => c.id === chosen) ?? ordered[0];
   const picker = !compact ? <label>เลือกจุดเฝ้าระวัง <select value={camera?.id ?? ""} onChange={e => setChosen(e.target.value)}>{ordered.map(c => <option key={c.id} value={c.id}>{c.name} · {c.status ?? "unknown"}</option>)}</select></label> : null;
-  return <CameraSession key={camera?.id ?? "none"} camera={camera} picker={picker} onSignal={onSignal} onShowOnMap={onShowOnMap} />;
+  return <CameraSession key={camera?.id ?? "none"} camera={camera} picker={picker} onSignal={onSignal} onShowOnMap={onShowOnMap} onReturn={onReturn} returnLabel={returnLabel} />;
 }
 
 // Reference images, marks and messages belong to one camera for their entire
 // lifetime, including the first render after selecting a different camera.
-function CameraSession({ camera, picker, onSignal, onShowOnMap }: {
+function CameraSession({ camera, picker, onSignal, onShowOnMap, onReturn, returnLabel }: {
   camera: CctvCamera | undefined;
   picker: ReactNode;
   onSignal?: (signal: CameraWaterSignal | null) => void;
   onShowOnMap?: () => void;
+  onReturn?: () => void;
+  returnLabel?: string;
 }) {
   const [now, setNow] = useState(Date.now);
   const [reading, setReading] = useState<BoundaryReading | null>(null);
@@ -114,12 +118,28 @@ function CameraSession({ camera, picker, onSignal, onShowOnMap }: {
   };
   const status = !enabled ? "หยุดตรวจภาพ — ไม่ได้เฝ้าระวังอยู่ และไม่ยืนยันว่าปลอดภัย" : stale ? "ภาพเก่าหรือเวลาภาพผิดปกติ — ประเมินไม่ได้ เปิดภาพสดและยืนยันภาคสนาม" : camera?.status === "offline" ? "ต้นทางแจ้งออฟไลน์ — ประเมินไม่ได้ หยุดรับภาพหรือเลือกกล้องอื่น" : frame.kind === "error" ? "รับภาพไม่สำเร็จ — เปิดภาพสดต้นทางหรือติดต่อเจ้าหน้าที่ประจำจุด" : message;
   return <section className="flood-watch-cameras camera-water-watch" aria-label="ตรวจภาพน้ำจากกล้อง">
-    <h2>ดูน้ำจริงจากกล้องเทศบาล</h2>
-    <p>CV ช่วยเทียบขอบภาพที่เจ้าหน้าที่เลือก อาจช่วยเมื่อแสงและขอบชัด แต่ยังไม่ผ่านการสอบเทียบกลางคืน ภาพมืด สะท้อน กล้องหมุน หรือภาพค้างต้องให้คนตรวจ ไม่แปลงพิกเซลเป็นเซนติเมตร</p>
+    <div className="camera-water-watch__heading">
+      <h2>เทียบภาพขอบน้ำ</h2>
+      {onReturn && <button type="button" onClick={onReturn}>{returnLabel}</button>}
+    </div>
+    <p className="camera-water-watch__limit">เทียบตำแหน่งขอบภาพ · ยังยืนยันระดับน้ำเป็นเซนติเมตรไม่ได้</p>
     {picker}
-    <div className="flood-watch-actions"><button type="button" onClick={() => { if (enabled) chooseMark(null); setEnabled(!enabled); }} disabled={!enabled && (!camera?.embedUrl || camera.status === "offline")}>{enabled ? "หยุดรับภาพ" : "เปิดรับภาพและ CV เฉพาะกล้องนี้"}</button>{camera?.embedUrl && <a href={camera.embedHdUrl ?? camera.embedUrl} target="_blank" rel="noreferrer">เปิดภาพสดต้นทาง</a>}<button type="button" onClick={() => chooseMark(null)}>ตั้งจุดอ้างอิงใหม่</button>{onShowOnMap && <button type="button" disabled={!enabled || !mark} onClick={onShowOnMap}>ติดตามบนแผนที่ · Watch on map</button>}</div>
+    <div className="flood-watch-actions">
+      <button type="button" data-start-comparison onClick={() => { if (enabled) chooseMark(null); setEnabled(!enabled); }}
+        disabled={!enabled && (!camera?.embedUrl || camera.status === "offline")}>
+        {enabled ? "หยุดรับภาพ" : "เปิดรับภาพและ CV เฉพาะกล้องนี้"}
+      </button>
+      {camera?.embedUrl && <a href={camera.embedHdUrl ?? camera.embedUrl} target="_blank" rel="noreferrer">เปิดภาพสดต้นทาง</a>}
+    </div>
     <p role="status">{status}</p>
     {frame.frame ? <div className="flood-watch-frames"><figure><div className="flood-watch-image" role="button" tabIndex={0} aria-label="เลือกจุดอ้างอิงขอบน้ำในภาพ กด Enter หรือ Space เพื่อเลือกกลางภาพ" onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chooseMark({ x: .5, y: .6 }); } }} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); chooseMark({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }); }}><img src={frame.frame.dataUrl} alt={`ภาพล่าสุดที่ได้รับจาก ${camera?.name}`} />{reading && enabled && !stale && <i className="camera-water-watch__boundary" style={{ top: `${reading.y * 100}%` }} aria-label="Detected image boundary — unverified water" />}{mark && <span style={{ left: `${mark.x * 100}%`, top: `${mark.y * 100}%` }}>+</span>}</div><figcaption>รับภาพ {new Date(frame.frame.capturedAt).toLocaleTimeString("th-TH", { timeZone: "Asia/Bangkok" })} — เวลาได้รับภาพ ไม่ใช่นาฬิกาต้นทาง · คลิกจุดขอบน้ำเพื่อเทียบ</figcaption></figure>{baselineImage && <figure><img src={baselineImage} alt="ภาพอ้างอิงที่เจ้าหน้าที่เลือก" /><figcaption>ภาพอ้างอิงของกล้องนี้ · เก็บบนอุปกรณ์นี้เท่านั้น</figcaption></figure>}</div> : <p>{camera?.status === "offline" ? "ต้นทางแจ้งออฟไลน์ — เลือกกล้องอื่น" : enabled ? "กำลังขอภาพ…" : "กล้องจะไม่เชื่อมต่อจนกดเปิดรับภาพ"}</p>}
+    <div className="flood-watch-actions" aria-label="Reference actions">
+      <button type="button" disabled={!mark} onClick={() => chooseMark(null)}>ตั้งจุดอ้างอิงใหม่</button>
+      {onShowOnMap && <button type="button" disabled={!enabled || !mark} onClick={onShowOnMap}>ติดตามบนแผนที่ · Watch on map</button>}
+    </div>
+    <details className="camera-water-watch__limits"><summary>ข้อจำกัดของการเทียบภาพ</summary>
+    <p>ภาพมืด แสงสะท้อน กล้องหมุน หรือภาพค้างต้องให้คนตรวจ ยังไม่ผ่านการสอบเทียบกลางคืน</p>
     <p>ทำงานในแท็บนี้ระหว่างเปิดรับภาพ ไม่ใช่บริการเฝ้ากล้องเบื้องหลัง 24 ชั่วโมง · ผล CV เป็นเพียงสัญญาณให้ตรวจสอบ ไม่ใช่ประกาศราชการ ไม่ใช่หลักฐานว่าเกิด/ไม่เกิดน้ำท่วม · ปภ. 1784</p>
+    </details>
   </section>;
 }

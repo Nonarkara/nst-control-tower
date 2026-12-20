@@ -84,35 +84,58 @@ export function DataWorkbenchPage() {
         {!index && !error ? <p className="note">กำลังโหลด… / Loading…</p> : null}
         {index ? (
           <>
-            <WorkbenchOverview index={index} domain={domain} onDomain={setDomain} />
-
-            <div className="dwb-tabs" role="tablist" aria-label="มุมมอง / View">
-              <button
-                type="button"
-                role="tab"
-                id="dwb-tab-tables"
-                aria-controls="dwb-panel"
-                aria-selected={tab === "tables"}
-                className="dwb-tab"
-                onClick={() => setTab("tables")}
-              >
-                ตารางที่เตรียมแล้ว <span className="dwb-sub">Prepared tables</span>{" "}
-                <span className="num">({fmtInt(index.stats.tables)})</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="dwb-tab-ledger"
-                aria-controls="dwb-panel"
-                aria-selected={tab === "ledger"}
-                className="dwb-tab"
-                onClick={() => setTab("ledger")}
-              >
-                ทะเบียนแหล่งข้อมูลทั้งหมด <span className="dwb-sub">Full source ledger</span>{" "}
-                <span className="num">({fmtInt(index.stats.datasets)})</span>
-              </button>
+            <div className="dwb-heading">
+              <div><h1>ข้อมูลเปิดนครศรีธรรมราช</h1><p className="note">data.go.th · Open data for Nakhon Si Thammarat</p></div>
+              <details className="dwb-context">
+                <summary>ที่มาและการเตรียมข้อมูล <span className="dwb-sub">Provenance</span></summary>
+                <WorkbenchOverview index={index} domain={domain} onDomain={setDomain} />
+              </details>
             </div>
 
+            <div className="dwb-navigation">
+              <div className="dwb-tabs" role="tablist" aria-label="มุมมอง / View" onKeyDown={event => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const next = event.key === "Home" ? "tables" : event.key === "End" ? "ledger" : tab === "tables" ? "ledger" : "tables";
+                setTab(next);
+                event.currentTarget.querySelector<HTMLButtonElement>(`#dwb-tab-${next}`)?.focus();
+              }}>
+                <button
+                  type="button"
+                  role="tab"
+                  id="dwb-tab-tables"
+                  aria-controls="dwb-panel"
+                  aria-selected={tab === "tables"}
+                  tabIndex={tab === "tables" ? 0 : -1}
+                  className="dwb-tab"
+                  onClick={() => setTab("tables")}
+                >
+                  ตารางที่เตรียมแล้ว <span className="dwb-sub">Prepared tables</span>{" "}
+                  <span className="num">({fmtInt(index.stats.tables)})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="dwb-tab-ledger"
+                  aria-controls="dwb-panel"
+                  aria-selected={tab === "ledger"}
+                  tabIndex={tab === "ledger" ? 0 : -1}
+                  className="dwb-tab"
+                  onClick={() => setTab("ledger")}
+                >
+                  ทะเบียนแหล่งข้อมูลทั้งหมด <span className="dwb-sub">Full source ledger</span>{" "}
+                  <span className="num">({fmtInt(index.stats.datasets)})</span>
+                </button>
+              </div>
+
+              <label className="dwb-domain-filter">
+                <span>หมวดข้อมูล / Domain</span>
+                <select className="field__input" value={domain ?? ""} onChange={e => setDomain(e.target.value || null)}>
+                  <option value="">ทุกหมวด / All domains</option>
+                  {index.domains.map(d => <option value={d.key} key={d.key}>{d.th} · {d.en}</option>)}
+                </select>
+              </label>
+            </div>
             <section id="dwb-panel" role="tabpanel" aria-labelledby={`dwb-tab-${tab}`} className="dwb-panel">
               {tab === "tables" ? (
                 <TableCatalog index={index} domain={domain} onOpen={openTable} />

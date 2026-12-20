@@ -44,6 +44,28 @@ export function TableCatalog({ index, domain, onOpen }: Props) {
   return (
     <div className="dwb-catalog">
       <div className="dwb-controls">
+        <label className="field dwb-search">
+          <span className="field__label">ค้นหา / Search</span>
+          <input
+            className="field__input"
+            type="search"
+            value={query}
+            placeholder="ชื่อชุดข้อมูล / Dataset title"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(PAGE);
+            }}
+          />
+        </label>
+        <label className="dwb-filter-menu">
+          ตัวกรอง / Filter
+          <select className="field__input" value={filter} onChange={event => {
+            setFilter(event.target.value as TableFilter);
+            setLimit(PAGE);
+          }}>
+            {TABLE_FILTERS.map(f => <option key={f.key} value={f.key}>{f.th} / {f.en} ({counts[f.key]})</option>)}
+          </select>
+        </label>
         <div className="chip-row" role="group" aria-label="ตัวกรอง / Filter">
           {TABLE_FILTERS.map((f) => (
             <button
@@ -60,23 +82,10 @@ export function TableCatalog({ index, domain, onOpen }: Props) {
             </button>
           ))}
         </div>
-        <label className="field dwb-search">
-          <span className="field__label">ค้นหา / Search</span>
-          <input
-            className="field__input"
-            type="search"
-            value={query}
-            placeholder="ชื่อชุดข้อมูล หน่วยงาน หรือชื่อคอลัมน์ · title, publisher, column"
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setLimit(PAGE);
-            }}
-          />
-        </label>
       </div>
 
       <p className="note" aria-live="polite">
-        แสดง {fmtInt(Math.min(limit, shown.length))} จาก {fmtInt(shown.length)} ตาราง · showing {fmtInt(shown.length)} tables
+        แสดง {fmtInt(Math.min(limit, shown.length))} จาก {fmtInt(shown.length)} ตาราง · {fmtInt(Math.min(limit, shown.length))} of {fmtInt(shown.length)} tables
         {domain ? ` · หมวด ${domainName.get(domain) ?? domain}` : ""}
       </p>
 

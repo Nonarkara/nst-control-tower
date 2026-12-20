@@ -1072,3 +1072,18 @@ button.pred-strip:hover { background: var(--ground); border-color: var(--line); 
 .ffa__station-row p { margin: 0 0 4px; }
 .ffa__station-row p:last-child { margin-bottom: 0; }
 .ffa__foot summary { cursor: pointer; padding: 8px 0; }
+
+.situation-headline__reading { font-size: var(--text-sm); }
+.situation-headline__reading strong { font-size: var(--text-xl); }
+.situation-headline__age { line-height: 1.45; overflow-wrap: anywhere; }
+.situation-headline__buttons { align-items: center; }
+.situation-headline__buttons .btn,
+.situation-headline__duty,
+.situation-headline__detail summary {
+  min-height: 44px;
+  align-content: center;
+}
+.situation-headline__duty { color: var(--accent); font-size: var(--text-sm); }
+.evac-preview { margin: 0; padding-inline-start: var(--s-5); }
+.evac-preview li { margin-block: var(--s-2); }
+.evac-priorities-list > summary { min-height: 44px; align-content: center; cursor: pointer; }

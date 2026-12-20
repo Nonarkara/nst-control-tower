@@ -48,10 +48,7 @@ export function WorkbenchOverview({ index, domain, onDomain }: Props) {
         <p className="dwb-eyebrow">
           data.go.th · ค้นคำว่า “{index.query}” · กวาดล่าสุด {fmtDate(index.crawledAt)}
         </p>
-        <h1 id="dwb-hero-title" className="dwb-hero__title">
-          ข้อมูลทุกชุดต้องค้นได้ ตรวจสอบได้ และพร้อมใช้ต่อ
-        </h1>
-        <p className="dwb-hero__en">Every dataset searchable, auditable and ready to reuse.</p>
+        <h2 id="dwb-hero-title" className="dwb-h2">ขอบเขตแคตตาล็อก / Catalogue scope</h2>
         <p className="dwb-hero__body">
           หน้านี้กวาดแคตตาล็อก data.go.th ทั้งหมดของจังหวัดนครศรีธรรมราช อ่านไฟล์ที่อ่านได้ (CSV, Excel, JSON)
           ให้เป็นตารางมาตรฐาน ตรวจหาคอลัมน์พื้นที่ เวลา และตัวเลข และเก็บลิงก์ต้นทางของทุกชุดไว้เสมอ

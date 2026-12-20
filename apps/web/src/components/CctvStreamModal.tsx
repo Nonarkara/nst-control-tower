@@ -88,6 +88,17 @@ export function CctvStreamModal({ camera, onClose, open = true, closeStopsWatch 
     return () => clearInterval(timer);
   }, [snapshotOnly]);
 
+  const showComparison = (comparison: boolean) => {
+    if (!comparison) onSignal?.(null);
+    setWaterWatch(comparison);
+    requestAnimationFrame(() => {
+      const target = comparison ? "[data-start-comparison]:not(:disabled)" : "[data-open-comparison]";
+      const dialog = trapRef.current;
+      (dialog?.querySelector<HTMLButtonElement>(target) ??
+        dialog?.querySelector<HTMLButtonElement>(".cctv-modal-head button"))?.focus();
+    });
+  };
+
   if (!camera) return null;
 
   const category = CCTV_CATEGORY_LABEL[camera.category ?? "other"];
@@ -128,10 +139,17 @@ export function CctvStreamModal({ camera, onClose, open = true, closeStopsWatch 
           </p>
         )}
 
-        {camera.category === "water" && <div className="cctv-modal-controls">
-          <button type="button" className="btn" aria-pressed={waterWatch} onClick={() => { if (waterWatch) onSignal?.(null); setWaterWatch(!waterWatch); }}>{waterWatch ? municipalPlayer ? "Return to camera sources" : "Return to live player" : "Compare water images · CV"}</button>
+        {camera.category === "water" && !waterWatch && !municipalPlayer && <div className="cctv-modal-controls">
+          <button type="button" className="btn" data-open-comparison onClick={() => showComparison(true)}>Compare water images · CV</button>
         </div>}
-        {waterWatch ? <CameraWaterWatch key={camera.id} cameras={[camera]} compact onSignal={onSignal} onShowOnMap={onShowOnMap} /> : open && municipalPlayer ? <MunicipalCameraSource key={camera.id} camera={camera} /> : open && <div className="cctv-modal-stream">
+        {waterWatch ? <CameraWaterWatch
+          key={camera.id} cameras={[camera]} compact onSignal={onSignal} onShowOnMap={onShowOnMap}
+          onReturn={() => showComparison(false)}
+          returnLabel={municipalPlayer ? "Return to camera sources" : "Return to live player"}
+        /> : open && municipalPlayer ? <MunicipalCameraSource
+          key={camera.id} camera={camera}
+          onCompare={camera.category === "water" ? () => showComparison(true) : undefined}
+        /> : open && <div className="cctv-modal-stream">
           {camera.embedUrl ? (
             <iframe
               key={embedSrc}

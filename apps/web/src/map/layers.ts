@@ -2974,6 +2974,7 @@ export function waterGaugesLayer(gauges: WaterGauge[]) {
   return new ScatterplotLayer<WaterGauge>({
     id: "water-gauges",
     data: gauges,
+    parameters: { depthWriteEnabled: false, depthCompare: "always" },
     getPosition: (g) => [g.lng, g.lat],
     // Alerting stations read bigger from a province-wide zoom.
     getRadius: (g) => {

@@ -160,11 +160,11 @@ export default function MayorDesk() {
       <header className="desk-head">
         <a href="/" className="desk-head__back">{t("← แผนที่เมือง", "← City map")}</a>
         <span className="desk-head__place">{t("โต๊ะทำงานนายกฯ · เทศบาลนครนครศรีธรรมราช", "Mayor’s Desk · Nakhon Si Thammarat Municipality")}</span>
+<button type="button" className="desk-btn desk-head__language" lang={thai ? "en" : "th"} onClick={setLanguage}>{thai ? "English" : "ภาษาไทย"}</button>
         <span className="desk-head__actions">
           <button type="button" className="desk-btn" onClick={() => void feed.refetch()} disabled={feed.fallbackTier === "loading"}>{t("ปรับปรุง", "Refresh")}</button>
           <button type="button" className="desk-btn" onClick={() => void copyBrief()} disabled={!data}>{t("คัดลอกส่ง LINE", "Copy Thai brief")}</button>
           <button type="button" className="desk-btn" onClick={() => window.print()} disabled={!data}>{t("พิมพ์สรุป", "Print brief")}</button>
-          <button type="button" className="desk-btn" lang={thai ? "en" : "th"} onClick={setLanguage}>{thai ? "English" : "ภาษาไทย"}</button>
         </span>
       </header>
       {copyState && <p className="desk-copy-status" role="status">{copyState}</p>}

@@ -8,7 +8,6 @@
   min-height: 100vh;
   background: var(--paper);
   color: var(--ink);
-  overflow-x: hidden;
 }
 .dwb-sub { color: var(--ink-3); font-weight: var(--weight-regular); }
 
@@ -37,28 +36,6 @@
   min-width: 0;
 }
 .dwb-error { color: var(--bad); }
-
-/* ── Wide screens: the introduction is two columns ───────────────────────
-   The hero (what this is) and the preparation rule (how a dataset is
-   prepared) are two halves of one thought. Stacked inside a 1360px
-   container they left ~400px of unexplained black to the right of both,
-   while the stat grid below already ran the full width. Beside each other
-   the width is earned. */
-@media (min-width: 1200px) {
-  .dwb-main {
-    display: grid;
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    column-gap: var(--s-6);
-    row-gap: var(--s-6);
-    align-items: start;
-  }
-  .dwb-hero { grid-column: 1; max-width: none; }
-  .dwb-rule { grid-column: 2; max-width: none; }
-  .dwb-stats-wrap,
-  .dwb-tabs,
-  .dwb-panel,
-  .dwb-main > .note { grid-column: 1 / -1; }
-}
 
 /* ── Hero ───────────────────────────────────────────────────────────── */
 .dwb-hero { display: flex; flex-direction: column; gap: var(--s-3); max-width: var(--max-w-app); }
@@ -330,4 +307,38 @@
   .dwb-viewer .dialog__head { flex-direction: column; padding: var(--s-3) var(--s-4); }
   .dwb-viewer .dialog__actions { justify-content: flex-start; }
   .dwb-table-wrap { max-height: 60vh; }
+}
+
+.dwb-main { max-width: 1200px; gap: var(--s-4); padding-top: var(--s-4); }
+.dwb-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s-4); }
+.dwb-heading h1 { margin: 0; font-size: var(--text-xl); line-height: 1.25; }
+.dwb-heading .note { margin: 4px 0 0; }
+.dwb-context[open] { flex-basis: 100%; }
+.dwb-context > summary, .dwb-ledger-scope > summary { cursor: pointer; min-height: 44px; align-content: center; font-size: var(--text-sm); }
+.dwb-context > section, .dwb-context > aside { margin-block: var(--s-3); }
+.dwb-navigation { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; border-bottom:1px solid var(--line); gap: var(--s-2); padding-bottom: var(--s-2); }
+.dwb-navigation .dwb-tabs { border: 0; }
+.dwb-domain-filter { display:grid; gap: 2px; font-size:var(--text-sm); min-width:0; max-width:100%; }
+.dwb-domain-filter select { min-height:44px; max-width:100%; }
+.dwb-search { max-width: none; }
+.dwb-card { min-height: 44px; border-width: 1px 0 0; padding-inline: 0; }
+.dwb-cards { column-gap: var(--s-6); align-items: start; }
+.dwb-cards > li { display:block; }
+.dwb-card__meta, .dwb-card__org, .dwb-sub { color: var(--ink-2); }
+@media(max-width: 640px) {
+  .dwb-heading .dwb-context { flex-basis: 100%; }
+  .dwb-tab { font-size:var(--text-sm); padding-inline:var(--s-2); }
+  .dwb-tab .dwb-sub { display:block; }
+  .dwb-domain-filter { width:100%; }
+  .dwb-controls .chip-row { display:none; }
+  .dwb-controls .dwb-filter-menu { display:grid; }
+}
+
+.dwb-filter-menu { display:none; gap:2px; font-size:var(--text-sm); }
+.dwb-domain-filter, .dwb-filter-menu { grid-template-columns:minmax(0,1fr); }
+.dwb-domain-filter select, .dwb-filter-menu select, .dwb-search .field__input {
+  width:100%;
+  min-width:0;
+  box-sizing:border-box;
+  min-height:44px;
 }

@@ -1,3 +1,4 @@
+import { bankDistance, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
 import { freshTimestamp } from "../lib/floodFreshness";
 import { FLOOD_BULLETIN } from "../lib/floodBulletin";
 import { useEffect, useState } from "react";
@@ -21,7 +22,7 @@ export const observationAgeMinutes = (s: string, now: number): number | "—" =>
 const FRESH_MS = 90 * 60_000;
 const current = <T extends { observedAt: string }>(rows: T[], now: number) => rows.filter(r => freshTimestamp(r.observedAt, now, FRESH_MS));
 const isStale = (observedAt: string | null | undefined, now: number) => !freshTimestamp(observedAt, now, FRESH_MS);
-export const freeboard = (g: WaterGauge) => g.diffFromBank != null ? -g.diffFromBank : null;
+export const freeboard = (g: WaterGauge) => g.diffFromBank != null && Number.isFinite(g.diffFromBank) ? -g.diffFromBank : null;
 export const priority = (gauges: WaterGauge[]) => [...gauges].sort((a, b) => (freeboard(a) ?? Infinity) - (freeboard(b) ?? Infinity));
 export const wettest = (rain: RainfallStation[]) => [...rain].filter(r => r.rain24h != null).sort((a, b) => b.rain24h! - a.rain24h!);
 
@@ -81,6 +82,16 @@ export default function FloodWatchPage() {
   const [english, setEnglish] = useState(false);
   const [copy, setCopy] = useState("");
   useEffect(() => { document.documentElement.lang = "th"; document.title = "เฝ้าระวังน้ำท่วม นครศรีธรรมราช | NST"; const id = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(id); }, []);
+  useEffect(() => {
+    // A hash link from the map can arrive before this lazy route is mounted.
+    if (window.location.hash !== "#duty-actions") return;
+    const frame = requestAnimationFrame(() => {
+      const duty = document.getElementById("duty-actions");
+      duty?.focus({ preventScroll: true });
+      duty?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const data = feed.data[0];
   const retainedBriefing = feed.retained || (data && !freshTimestamp(data.generatedAt, now, 120_000));
   const floodSources = {
@@ -97,10 +108,10 @@ export default function FloodWatchPage() {
     ?? priority(freshWater).find(g => freeboard(g) != null) ?? gauges[0];
   const margin = highest ? freeboard(highest) : null;
   const historical = highest && isStale(highest.observedAt, now);
-  const marginCm = margin == null ? null : Math.round(Math.abs(margin) * 100);
-  const distanceTh = marginCm === 0 ? "น้อยกว่า 1 ซม." : `${marginCm} ซม.`;
-  const distanceEn = marginCm === 0 ? "less than 1 cm" : `${marginCm} cm`;
-  const trendTh = highest?.trend === "rising" ? "กำลังขึ้น" : highest?.trend === "falling" ? "กำลังลด" : "";
+  const distanceTh = highest && bankDistance(highest.diffFromBank, "th");
+  const distanceEn = highest && bankDistance(highest.diffFromBank, "en");
+  const waterSource = gaugeSource(data?.waterMeta.source, english ? "en" : "th");
+  const waterRetained = retainedBriefing || data?.waterMeta.fallbackTier === "cache";
   const ewsAlert = ewsAlertState(ewsFeed.data, now);
   const ewsRows = ewsWaterRows(ewsFeed.data, now);
   const ewsAtLevel = ewsRows.filter(r => r.current && r.margin <= 0);
@@ -116,19 +127,64 @@ export default function FloodWatchPage() {
       : stale
         ? "ข้อมูลขาดช่วง/กำลังโหลด — ยังสรุปสถานการณ์ไม่ได้"
         : "ติดตามสถานีและฝนต่อเนื่อง — ไม่มีสัญญาณไม่เท่ากับปลอดภัย";
-  const status = <div className={`flood-watch-status ${near.length || ewsAlert.maxTier >= 1 ? "flood-watch-status--watch" : ""} ${ewsAlert.maxTier >= 1 ? "flood-watch-status--official" : ""}`} role="status"><strong>{ewsAlert.maxTier >= 1 ? ewsStatus : nearStatus}</strong>{ewsAlert.maxTier >= 1 && <span>{nearStatus}</span>}{ewsAlert.maxTier < 1 && <span className="flood-watch-official">{ewsStatus}</span>}{near.length > 0 && stale && <span>ข้อมูลบางแหล่งขาดช่วง — ไม่ลบล้างระดับน้ำที่ตรวจวัดได้ / Incomplete coverage does not cancel observed near-bank water.</span>}<span>ประมวลผล {date(data?.generatedAt)} · น้ำ {freshWater.length}/{data?.gauges.length ?? 0} และฝน {freshRain.length}/{data?.rain.length ?? 0} สถานีอายุไม่เกิน 90 นาที</span></div>;
+  const status = <div className={`flood-watch-status ${near.length || ewsAlert.maxTier >= 1 ? "flood-watch-status--watch" : ""} ${ewsAlert.maxTier >= 1 ? "flood-watch-status--official" : ""}`} role="status"><strong>{ewsAlert.maxTier >= 1 ? ewsStatus : nearStatus}</strong>{ewsAlert.maxTier >= 1 && <span>{nearStatus}</span>}{ewsAlert.maxTier < 1 && <span className="flood-watch-official">{ewsStatus}</span>}{near.length > 0 && stale && <span>ข้อมูลบางแหล่งขาดช่วง — ไม่ลบล้างระดับน้ำที่ตรวจวัดได้ / Incomplete coverage does not cancel observed near-bank water.</span>}<small>DWR ดึงข้อมูล {date(ewsFeed.loadedAt)}</small></div>;
   return <main className="flood-watch" lang="th">
-    <header className="flood-watch-head"><a href="/" aria-label="NST · กลับแผนที่เมือง">← แผนที่</a><div className="flood-watch-actions"><button aria-label="ปรับปรุงข้อมูล" onClick={() => void feed.refetch()}>ปรับปรุง</button><button aria-label="คัดลอกส่งต่อให้นายกฯ" disabled={!data} onClick={async () => { try { await navigator.clipboard.writeText(brief(data!, now, { status: ewsStatus, stations: ewsRows.slice(0, 3) })); setCopy("คัดลอกบันทึกพร้อมเวลาและแหล่งข้อมูลแล้ว"); } catch { setCopy("คัดลอกไม่ได้ — ใช้พิมพ์ / บันทึก PDF"); } }}>คัดลอก</button><button aria-label="พิมพ์ / PDF" onClick={() => window.print()}>พิมพ์</button></div></header>
-    <h1>เฝ้าระวังต้นน้ำ · ตรวจคลองเมือง · ดูทางออกทะเล</h1>
-    <p className="flood-watch-intro">เวลาไทย · นครศรีธรรมราช — ใช้หลักฐานที่มีเวลาอ้างอิงประกอบการจัดเวรและตรวจพื้นที่ ไม่ใช่ประกาศราชการ ไม่ยืนยันเวลา/ความลึกน้ำท่วมรายถนน</p>
-    {copy && <p role="status">{copy}</p>}
+    <header className="flood-watch-head">
+      <a href="/" aria-label="NST · กลับแผนที่เมือง">← {english ? "Map" : "แผนที่"}</a>
+      <h1 lang={english ? "en" : "th"}>{english ? "Flood Watch · NST" : "เฝ้าระวังต้นน้ำ · นครศรีฯ"}</h1>
+      <button type="button" className="flood-watch-language" onClick={() => setEnglish(!english)}
+        aria-label={english ? "รายละเอียดภาษาไทย" : "English summary"} lang={english ? "th" : "en"}>
+        {english ? "ไทย" : "EN"}
+      </button>
+    </header>
     {ewsAlert.maxTier >= 1 && status}
     {english && ewsAlert.maxTier < 1 && status}
-    <div className="flood-watch-actions" role="group" aria-label="Briefing language">
-      <button type="button" aria-pressed={!english} onClick={() => setEnglish(false)}>รายละเอียดภาษาไทย</button>
-      <button type="button" aria-pressed={english} onClick={() => setEnglish(true)}>English summary</button>
+    {!english && <section className="flood-watch-decision" aria-label="สถานีที่ต้องตรวจยืนยัน">
+      <div className="flood-watch-decision__reading">
+        {highest && distanceTh ? <>
+          <h2>{historical ? "ค่าที่เคยวัด" : "ระยะจากตลิ่ง"}{highest.stationCode && ` · ${highest.stationCode}`}</h2>
+          <div className={historical ? "flood-watch-gap flood-watch-historical" : "flood-watch-focal"}>
+            <p className="flood-watch-distance"><b>{distanceTh.value}</b> <strong>{distanceTh.relation}</strong></p>
+            <p className="flood-watch-station">{highest.name} <span>· {gaugeTrend(highest, "th")}</span></p>
+            <p className="flood-watch-clock">
+              วัด {gaugeObservationTime(highest.observedAt, "th")} น. · {observationAgeMinutes(highest.observedAt, now)} นาทีที่แล้ว
+              {historical && " · ล้าสมัย"}<br />
+              {waterSource}{waterRetained && " · ข้อมูลเก็บล่าสุด"}
+              {Number.isFinite(highest.levelMsl) && <> · <span className="flood-watch-unit">ระดับ {metres(highest.levelMsl)} ม.</span></>}
+              {Number.isFinite(highest.bankMsl) && <> · <span className="flood-watch-unit">ตลิ่ง {metres(highest.bankMsl)} ม.</span></>}
+            </p>
+          </div>
+        </> : <h2>ระยะถึงตลิ่งยังยืนยันไม่ได้</h2>}
+        <a className="flood-watch-verify" href="#duty-actions">ตรวจยืนยันกับเจ้าหน้าที่เวร <span aria-hidden="true">→</span></a>
+      </div>
+      <div className="flood-watch-decision__official">
+        <h2>สถานะเตือนและพื้นที่เฝ้าระวัง</h2>
+        {ewsAlert.maxTier < 1 && status}
+        <p className="flood-watch-intro">ข้อมูลประกอบการจัดเวร · ไม่ใช่ประกาศราชการ<br />ยังระบุเวลาและความลึกของน้ำท่วมรายถนนไม่ได้</p>
+      </div>
+    </section>}
+    <div className="flood-watch-utilities">
+      <details className="flood-watch-source-detail">
+        <summary>{english ? "Data sources" : "แหล่งข้อมูล"}</summary>
+        <p>{english
+          ? `Briefing generated ${date(data?.generatedAt)} ICT · observations within 90 min: water ${freshWater.length}/${data?.gauges.length ?? 0}, rain ${freshRain.length}/${data?.rain.length ?? 0}`
+          : `ประมวลผล ${date(data?.generatedAt)} · น้ำ ${freshWater.length}/${data?.gauges.length ?? 0} และฝน ${freshRain.length}/${data?.rain.length ?? 0} สถานีอายุไม่เกิน 90 นาที`}</p>
+        <FloodSourceDetails sources={floodSources} now={now} thai={!english} details />
+      </details>
+      <div className="flood-watch-actions">
+        <button aria-label="ปรับปรุงข้อมูล" onClick={() => { feed.refetch(); ewsFeed.refetch(); }}>{english ? "Refresh" : "ปรับปรุง"}</button>
+        <button aria-label="คัดลอกส่งต่อให้นายกฯ" disabled={!data} onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(brief(data!, now, { status: ewsStatus, stations: ewsRows.slice(0, 3) }));
+            setCopy("คัดลอกบันทึกพร้อมเวลาและแหล่งข้อมูลแล้ว");
+          } catch {
+            setCopy("คัดลอกไม่ได้ — ใช้พิมพ์ / บันทึก PDF");
+          }
+        }}>{english ? "Copy Thai brief" : "คัดลอก"}</button>
+        <button aria-label="พิมพ์ / PDF" onClick={() => window.print()}>{english ? "Print" : "พิมพ์"}</button>
+      </div>
     </div>
-    <FloodSourceDetails sources={floodSources} now={now} thai={!english} />
+    {copy && <p role="status">{copy}</p>}
     {english && <section lang="en" aria-label="English operational summary">
       <h2>Water, rain and the next action</h2>
       <p><strong>{currentNear.length
@@ -139,9 +195,10 @@ export default function FloodWatchPage() {
             ? "Incomplete observations — current flood conditions cannot be established."
             : "Keep checking water levels and rainfall. No signal does not mean safe."}</strong></p>
       {highest && margin != null && <p>
-        {historical ? "Last recorded reading: " : ""}{highest.name} · {highest.stationCode} · {margin === 0 ? "at the bank reference" : `${distanceEn} ${margin < 0 ? "above" : "below"} the bank reference`}
-        {highest.trend === "rising" || highest.trend === "falling" ? ` · ${highest.trend}` : ""}
-        {" · Observed "}{date(highest.observedAt)}{" ICT"}{historical ? " · stale" : ""}
+        {historical ? "Last recorded reading: " : ""}{highest.name} · {highest.stationCode} · {margin === 0 ? "at the bank reference" : `${distanceEn?.value} ${margin < 0 ? "above" : "below"} the bank reference`}
+        {" · "}{gaugeTrend(highest, "en")}
+        {" · Observed "}{gaugeObservationTime(highest.observedAt, "en")}{" ICT"}{historical ? " · stale" : ""}
+        {" · "}{waterSource}{waterRetained && " · retained"}
       </p>}
       <p>Province-wide station screening, not a street flood forecast. The 0.30 m margin is a local review policy, not an official warning threshold. Not all provincial rivers flow into the city.</p>
       <p><strong>Official DWR early warning — {ewsStatusEn}</strong> The alert tier and each station's alert level are DWR's own: they are neither the local 0.30 m review policy nor a distance to bank, and they cover village stations the river gauges do not.</p>
@@ -162,11 +219,24 @@ export default function FloodWatchPage() {
       <p>Use the Thai detail view for camera comparison, geography and full source gaps. The copy button produces a Thai briefing for the mayor.</p>
     </section>}
     <div hidden={english} className="flood-watch-layout"><section className="flood-watch-main">
-      <section aria-label="ระดับน้ำที่ต้องติดตาม"><h2>ระยะถึงตลิ่งจากสถานีตรวจวัด</h2>{historical && !english && ewsAlert.maxTier < 1 && status}
-      {highest && margin != null && <p className={historical ? "flood-watch-gap" : "flood-watch-focal"}>
-        <b>{historical && "ค่าที่เคยวัด · "}{margin === 0 ? "ถึงตลิ่ง" : margin < 0 ? `เกินตลิ่ง ${distanceTh}` : distanceTh}</b>
-        <span> {highest.name} · {highest.stationCode} · {margin < 0 ? "สูงกว่าตลิ่งที่สถานีนี้" : margin > 0 ? "เหลือถึงตลิ่งที่สถานีนี้" : "ตรวจยืนยันกับเจ้าหน้าที่"}{trendTh && ` · ${trendTh}`} · วัด {date(highest.observedAt)} ({observationAgeMinutes(highest.observedAt, now)} นาที{historical ? " · ล้าสมัย" : ""})</span>
-      </p>}<a className="flood-watch-verify" href="#duty-actions">ยืนยันสถานีกับเวร · แนวทางตรวจพื้นที่ →</a>{!historical && !english && ewsAlert.maxTier < 1 && status}<p>เรียงจากระยะถึงตลิ่งน้อยสุดทั้งจังหวัด ไม่ใช่ทุกสถานีไหลเข้าตัวเมือง · เกณฑ์ 30 ซม. ใช้คัดงานตรวจของเวร ไม่ใช่เกณฑ์เตือนภัยราชการ</p>{staleWater > 0 && <p className="flood-watch-gap">{staleWater} สถานีในชุดข้อมูลมีข้อมูลเก่าหรือไม่ทราบเวลาวัด · ตรวจเวลาและอายุในแต่ละแถว</p>}<div className="flood-watch-table"><table><thead><tr><th>สถานี / ทางน้ำ</th><th>ถึงตลิ่ง (ม.)</th><th>แนวโน้ม</th><th>เวลา / อายุ</th></tr></thead><tbody>{gauges.slice(0, 10).map(g => <tr key={g.id}><th><a href={`https://www.google.com/maps?q=${g.lat},${g.lng}`} target="_blank" rel="noreferrer">{g.name}</a><small>{g.stationCode} · {g.riverName || g.amphoe}</small></th><td>{freeboard(g) == null ? "—" : metres(freeboard(g))}</td><td>{({ rising: "เพิ่ม", falling: "ลด", stable: g.levelPrev != null ? "ทรงตัว" : "ไม่ยืนยันแนวโน้ม" })[g.trend] ?? "ไม่ทราบ"}</td><td>{date(g.observedAt)}<small>{observationAgeMinutes(g.observedAt, now)} นาที{isStale(g.observedAt, now) ? " · ล้าสมัย" : ""}</small></td></tr>)}</tbody></table></div>{!gauges.length && <p>ไม่มีข้อมูลสถานีน้ำเลย — ห้ามอ่านว่าแม่น้ำปกติ</p>}</section>
+      <section aria-label="ระดับน้ำที่ต้องติดตาม">
+        <h2>สถานีที่ต้องติดตาม</h2>
+        <div className="flood-watch-table">
+          <table>
+            <thead><tr><th scope="col">สถานี / ทางน้ำ</th><th scope="col">ถึงตลิ่ง (ม.)</th><th scope="col">เวลาที่วัด / แนวโน้ม</th></tr></thead>
+            <tbody>{gauges.slice(0, 10).map(g => (
+              <tr key={g.id}>
+                <th scope="row"><a href={`https://www.google.com/maps?q=${g.lat},${g.lng}`} target="_blank" rel="noreferrer">{g.name}</a><small>{g.stationCode} · {g.riverName || g.amphoe}</small></th>
+                <td>{freeboard(g) == null ? "—" : metres(freeboard(g))}</td>
+                <td>{date(g.observedAt)}<small>{gaugeTrend(g, "th")} · {observationAgeMinutes(g.observedAt, now)} นาที{isStale(g.observedAt, now) ? " · ล้าสมัย" : ""}</small></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        {!gauges.length && <p>ไม่มีข้อมูลสถานีน้ำเลย — ห้ามอ่านว่าแม่น้ำปกติ</p>}
+        <p className="flood-watch-table-note">ค่าระยะติดลบหมายถึงสูงกว่าตลิ่ง · 30 ซม. คือเกณฑ์จัดลำดับการตรวจของเวร · ไม่ใช่ทุกสถานีไหลเข้าตัวเมือง</p>
+        {staleWater > 0 && <p className="flood-watch-gap">{staleWater} สถานีในชุดข้อมูลมีข้อมูลเก่าหรือไม่ทราบเวลาวัด</p>}
+      </section>
       <section aria-label="สถานีระดับน้ำ DWR เทียบเกณฑ์เตือนของ DWR">
         <h2>สถานีระดับน้ำ DWR — เทียบกับเกณฑ์เตือนของ DWR เอง</h2>
         <p>DWR กำหนดระดับที่จะยกระดับเตือนไว้เองทุกสถานี เป็นเกณฑ์ของหน่วยงาน ไม่ใช่ระยะถึงตลิ่งของตารางข้างบน และไม่ใช่เกณฑ์ 30 ซม. ที่เราใช้คัดงานตรวจของเวร</p>
