@@ -2045,9 +2045,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     if (enabledLayers.has("civic-points") && civicPoints) out.push(civicPointsLayer(civicPoints, { zoomBucket }) as Layer);
     // Waterways (canals + rivers + drains)
     if (enabledLayers.has("waterways") && waterways) out.push(waterwaysLayer(waterways) as Layer);
-    // Kid-readable flood risk overlay — paints the same waterways as wide
-    // status bands (GREEN / AMBER / RED) with a legend. It replaces the
-    // line-width trick for "how bad", so the operator can read it at a glance.
+    // Unreviewed reaches stay neutral. Current measurements remain on station markers.
     if (enabledLayers.has("flood-risk-overlay") && waterways) {
       out.push(...(floodRiskOverlayLayer(waterways, waterGauges.data) as Layer[]));
     }

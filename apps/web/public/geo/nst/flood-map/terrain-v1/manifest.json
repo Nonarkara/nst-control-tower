@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "bounds": [
+    99.62,
+    8.19,
+    100.23,
+    8.83
+  ],
+  "elevation": {
+    "product": "Copernicus GLO-30",
+    "tiles": [
+      "N08E099",
+      "N08E100"
+    ],
+    "acquired": "2011\u20132015, with older fill where applicable",
+    "grid": "1 arc-second",
+    "horizontalCrs": "EPSG:4326",
+    "verticalDatum": "EGM2008 (EPSG:3855)",
+    "surface": "DSM, elevations can include buildings and vegetation",
+    "url": "https://registry.opendata.aws/copernicus-dem/",
+    "sha256": [
+      "234bf960494b55841247ef9e5bf520109447449cb17a3a03e068fa75647cbd5e",
+      "920af0b8b656e6c98f998df72b18c783a74d5c40419e7041ffc6970534b02a78"
+    ]
+  },
+  "subbasins": {
+    "product": "HydroBASINS Asia level 8 v1c",
+    "sha256": "878c56bb4253a7c86273dbf5babb0b7093d344f8448d71163b88605860074c16",
+    "url": "https://www.hydrosheds.org/products/hydrobasins"
+  },
+  "tiles": {
+    "minimumZoom": 9,
+    "maximumZoom": 12,
+    "contours": "25 m, 100 m index",
+    "raster": "XYZ PNG hillshade"
+  }
+}

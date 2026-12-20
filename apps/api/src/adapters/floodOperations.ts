@@ -33,10 +33,39 @@ export async function withinOperationsDeadline<T>(work: Promise<T>, timeoutMs = 
  * future hours are summed. Missing values never become zero rain. */
 export function summarizeRainWind(raw: HourlyWeather, now: number): Omit<RainWindPoint, "key" | "nameTh" | "lat" | "lng"> {
   const h = raw.hourly;
-  const hours = (h?.time ?? []).map((t, i) => ({ at: new Date(t * 1000).toISOString(), rainMm: finite(h?.precipitation?.[i]) && h!.precipitation![i]! >= 0 ? h!.precipitation![i] : null, windFromDeg: finite(h?.wind_direction_10m?.[i]) ? h!.wind_direction_10m![i] : null, windKmh: finite(h?.wind_speed_10m?.[i]) ? h!.wind_speed_10m![i] : null })).filter(p => Date.parse(p.at) >= now && Date.parse(p.at) < now + 24 * 3600_000).slice(0, 24);
-  const sum = (n: number) => hours.length >= n && hours.slice(0, n).every(p => p.rainMm != null) ? Math.round(hours.slice(0, n).reduce((s, p) => s + p.rainMm!, 0) * 10) / 10 : null;
+  const hourSeconds = 3600;
+  const firstHour = Math.ceil(now / (hourSeconds * 1000)) * hourSeconds;
+  const byTime = new Map<number, number | null>();
+  (h?.time ?? []).forEach((stamp, index) => {
+    if (!Number.isInteger(stamp) || stamp < firstHour || stamp >= firstHour + 24 * hourSeconds || stamp % hourSeconds !== 0) return;
+    // Duplicate times make the slot ambiguous, even when both rows agree.
+    byTime.set(stamp, byTime.has(stamp) ? null : index);
+  });
+  const slots = Array.from({ length: 24 }, (_, slot) => {
+    const stamp = firstHour + slot * hourSeconds;
+    const index = byTime.get(stamp);
+    if (index == null) return null;
+    const rain = h?.precipitation?.[index];
+    const direction = h?.wind_direction_10m?.[index];
+    const speed = h?.wind_speed_10m?.[index];
+    return {
+      at: new Date(stamp * 1000).toISOString(),
+      rainMm: finite(rain) && rain >= 0 ? rain : null,
+      windFromDeg: finite(direction) && direction >= 0 && direction <= 360 ? direction : null,
+      windKmh: finite(speed) && speed >= 0 ? speed : null,
+    };
+  });
+  const hours = slots.filter(hour => hour != null);
+  const sum = (n: number) => {
+    let total = 0;
+    for (const hour of slots.slice(0, n)) {
+      if (hour?.rainMm == null) return null;
+      total += hour.rainMm;
+    }
+    return Math.round(total * 10) / 10;
+  };
   const peak = hours.filter(p => p.rainMm != null).sort((a, b) => b.rainMm! - a.rainMm!)[0];
-  return { hours, rain6hMm: sum(6), rain12hMm: sum(12), rain24hMm: sum(24), peakHourMm: peak?.rainMm ?? null, peakAt: peak?.at ?? null, windFromDeg: hours[0]?.windFromDeg ?? null, windKmh: hours[0]?.windKmh ?? null };
+  return { hours, rain6hMm: sum(6), rain12hMm: sum(12), rain24hMm: sum(24), peakHourMm: peak?.rainMm ?? null, peakAt: peak?.at ?? null, windFromDeg: slots[0]?.windFromDeg ?? null, windKmh: slots[0]?.windKmh ?? null };
 }
 
 export async function fetchFloodWeather(): Promise<{ points: RainWindPoint[]; fetchedAt: string }> {

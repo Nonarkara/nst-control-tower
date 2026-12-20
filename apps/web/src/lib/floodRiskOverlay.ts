@@ -1,20 +1,5 @@
-/**
- * floodRiskOverlay — colour the waterways by current upstream gauge risk
- * so a child can read "where the water is rising" on the map.
- *
- * Each LineString in the waterways GeoJSON gets a `riskStatus` property
- * computed by finding the NEAREST upstream WaterGauge and reading its
- * situation level. The output collection drives a wide stroke PathLayer
- * (8-14 px depending on the situation level) so the river itself reads
- * as the level: thin green = calm river, thick red = flooding.
- *
- * Designed for city-zoom viewing (zoomBucket 1 / 2): features stay
- * below ~600 m wide so the cartoon doesn't dwarf the buildings
- * underneath.
- */
-
 import type { FeatureCollection, LineString } from "geojson";
-import type { WaterGauge } from "@nst/shared";
+import { isCurrentObservation, type WaterGauge } from "@nst/shared";
 
 export type WaterwayRiskStatus = "normal" | "watch" | "warning" | "critical" | "unknown";
 
@@ -23,14 +8,14 @@ export interface WaterwayFeatureProps {
   waterway?: string;
   /** Flow class (passed through). */
   flowClass?: string;
-  /** Computed risk status from nearest gauge. */
+  /** Computed risk status from a reviewed station association. */
   riskStatus: WaterwayRiskStatus;
   /** Pixels of stroke width — bigger = closer to overbank. */
   widthPx: number;
   /** Optional debug: nearest gauge id, for tooltips. */
-  nearestGaugeId?: string;
+  stationId?: string;
   /** Optional debug: nearest gauge situation level (1-5); null = HII reported none. */
-  nearestSituation?: number | null;
+  stationSituation?: number | null;
 }
 
 /** HII situation level → risk band. 5 overbank = critical (red), 4 high =
@@ -73,50 +58,21 @@ export function riskStatusToRgba(s: WaterwayRiskStatus): [number, number, number
   return RISK_RGBA[s];
 }
 
-/** Find the nearest WaterGauge to a [lng, lat] point. Haversine — the
- *  waterways dataset is small enough that O(N) per feature is fine. */
-function nearestGauge(
-  lng: number,
-  lat: number,
-  gauges: WaterGauge[],
-): WaterGauge | null {
-  let best: { g: WaterGauge; km: number } | null = null;
-  for (const g of gauges) {
-    const km = haversineKm(lat, lng, g.lat, g.lng);
-    if (best == null || km < best.km) best = { g, km };
-  }
-  // If nothing is within 8 km, treat as unknown — keeps far-away
-  // waterways from being falsely coloured by a distant cascade.
-  if (best == null || best.km > 8) return null;
-  return best.g;
-}
-
-function haversineKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
-  const R = 6371;
-  const dLat = ((bLat - aLat) * Math.PI) / 180;
-  const dLng = ((bLng - aLng) * Math.PI) / 180;
-  const la1 = (aLat * Math.PI) / 180;
-  const la2 = (bLat * Math.PI) / 180;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-
-/** Walk each LineString's first coordinate to find the nearest gauge.
- *  Cheap + deterministic — works on the first point of the river, which
- *  for most Thai rivers is upstream. (Could be improved with the
- *  nearest-to-river-centroid instead of the upstream point, but
- *  upstream is fine for the kid-readable overview.) */
+/** Explicit reach IDs and station codes are required. Proximity and line
+ * vertex order do not establish hydrologic connectivity. */
 export function colorizeWaterways(
   collection: FeatureCollection<LineString, Record<string, unknown>>,
   gauges: WaterGauge[],
+  reviewedStations: ReadonlyMap<string, string> = new Map(),
+  now = Date.now(),
 ): FeatureCollection<LineString, WaterwayFeatureProps> {
   const out: FeatureCollection<LineString, WaterwayFeatureProps> = {
     type: "FeatureCollection",
     features: collection.features.map((f) => {
-      const first = f.geometry.coordinates[0] ?? [0, 0];
-      const gauge = nearestGauge(first[0], first[1], gauges);
-      // situationToRisk maps a null level to "unknown" already — an unclassified
-      // channel must not colour the waterway "normal".
+      const reachId = f.id ?? f.properties?.id;
+      const code = reachId == null ? undefined : reviewedStations.get(String(reachId));
+      const gauge = code == null ? undefined : gauges.find(row =>
+        row.stationCode === code && isCurrentObservation(row.observedAt, now));
       const riskStatus: WaterwayRiskStatus = situationToRisk(gauge?.situationLevel);
       const waterway = String(f.properties?.waterway ?? "stream").toLowerCase();
       const base = waterway === "river" ? RIVER_BASE_WIDTH_PX : CANAL_BASE_WIDTH_PX;
@@ -126,8 +82,8 @@ export function colorizeWaterways(
         flowClass: f.properties?.flowClass as string | undefined,
         riskStatus,
         widthPx,
-        nearestGaugeId: gauge?.id,
-        nearestSituation: gauge?.situationLevel,
+        stationId: gauge?.id,
+        stationSituation: gauge?.situationLevel,
       };
       return { ...f, properties: props };
     }),

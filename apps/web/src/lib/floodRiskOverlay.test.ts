@@ -55,47 +55,23 @@ function makeCollection(features: { lng: number; lat: number; waterway?: string 
 }
 
 describe("colorizeWaterways", () => {
-  it("colors a river 'critical' when the nearest gauge is overbank (situation 5)", () => {
+  const now = Date.parse("2026-01-01T00:30:00Z");
+  const reviewed = new Map([["0", "TEST"]]);
+  it("keeps an unreviewed reach neutral even when its nearest gauge is overbank", () => {
     const collection = makeCollection([{ lng: 99.78, lat: 8.43 }]);
-    const gauges = [gauge({ id: "G1", lat: 8.43, lng: 99.78, situationLevel: 5 })];
-    const result = colorizeWaterways(collection, gauges);
-    expect(result.features[0]!.properties.riskStatus).toBe("critical");
-    expect(result.features[0]!.properties.widthPx).toBe(12); // river critical
+    const readings = [gauge({ id: "G1", lat: 8.43, lng: 99.78, situationLevel: 5 })];
+    expect(colorizeWaterways(collection, readings).features[0]!.properties.riskStatus).toBe("unknown");
   });
 
-  it("colors a canal 'warning' when situation level is 4 (high)", () => {
+  it("uses a reviewed matching code and a usable clock, never the nearest gauge", () => {
     const collection = makeCollection([{ lng: 99.78, lat: 8.43, waterway: "canal" }]);
-    const gauges = [gauge({ id: "G1", lat: 8.43, lng: 99.78, situationLevel: 4 })];
-    const result = colorizeWaterways(collection, gauges);
-    expect(result.features[0]!.properties.riskStatus).toBe("warning");
-    expect(result.features[0]!.properties.widthPx).toBe(6); // canal warning
-  });
-
-  it("returns 'normal' for a calm cascade (situation 3)", () => {
-    const collection = makeCollection([{ lng: 99.78, lat: 8.43 }]);
-    const gauges = [gauge({ id: "G1", lat: 8.43, lng: 99.78, situationLevel: 3 })];
-    const result = colorizeWaterways(collection, gauges);
-    expect(result.features[0]!.properties.riskStatus).toBe("normal");
-    expect(result.features[0]!.properties.widthPx).toBe(4); // river normal
-  });
-
-  it("returns 'unknown' when no gauge is within 8 km", () => {
-    const collection = makeCollection([{ lng: 99.78, lat: 8.43 }]);
-    const gauges = [gauge({ id: "G1", lat: 8.43, lng: 99.78 + 0.5, situationLevel: 5 })]; // ~50 km away
-    const result = colorizeWaterways(collection, gauges);
-    expect(result.features[0]!.properties.riskStatus).toBe("unknown");
-    expect(result.features[0]!.properties.nearestGaugeId).toBeUndefined();
-  });
-
-  it("finds the CLOSEST gauge when multiple are nearby", () => {
-    const collection = makeCollection([{ lng: 99.78, lat: 8.43 }]);
-    const gauges = [
-      gauge({ id: "FAR", lat: 8.43, lng: 99.78 + 0.05, situationLevel: 5 }),  // ~5 km
-      gauge({ id: "NEAR", lat: 8.43, lng: 99.78 + 0.001, situationLevel: 3 }), // ~100 m
+    const readings = [
+      gauge({ id: "NEAR", lat: 8.43, lng: 99.78, situationLevel: 3 }),
+      gauge({ id: "MATCH", stationCode: "TEST", situationLevel: 4 }),
     ];
-    const result = colorizeWaterways(collection, gauges);
-    expect(result.features[0]!.properties.nearestGaugeId).toBe("NEAR");
-    expect(result.features[0]!.properties.riskStatus).toBe("normal");
+    const [reach] = colorizeWaterways(collection, readings, reviewed, now).features;
+    expect(reach.properties).toMatchObject({ stationId: "MATCH", riskStatus: "warning", widthPx: 6 });
+    expect(colorizeWaterways(collection, readings, reviewed, now + 7200_000).features[0]!.properties.riskStatus).toBe("unknown");
   });
 
   it("preserves pass-through properties (waterway + flowClass)", () => {

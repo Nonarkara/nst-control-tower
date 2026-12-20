@@ -4923,20 +4923,7 @@ function thLabelOffsetFor(s: { kind: MetroStationKind }): [number, number] {
 //  Flood risk overlay — waterways as wide status-coloured bands
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// Kid-readable flood visualisation: every river/canal LineString is
-// coloured by the upstream WaterGauge's situation level. Normal cascade
-// = thin cyan-blue line; calm river, no concern. Critical cascade =
-// thick red line; the river itself reads as "this is flooding".
-//
-// Stroke width is scaled for CITY zoom (zoomBucket 1 / 2): 4-12 px
-// depending on level — visible at any zoom but doesn't dominate
-// province view either. The layer is opt-in via the "flood-risk-overlay"
-// layer id, default on for OPS / FLOOD.
-//
-// Composes cleanly with existing layers: river-buffer (existing
-// risk-polygon fill) + dam-status (existing reservoir markers)
-// already paint the surrounding landscape; this layer adds the
-// status-coloured strokes on top so a child sees the whole picture.
+// Waterway context stays neutral until reach and station associations are reviewed.
 
 import {
   colorizeWaterways,
