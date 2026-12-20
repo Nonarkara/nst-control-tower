@@ -27,6 +27,11 @@ test.describe("UNESCO heritage showcase", () => {
   const DIALOG_TIMEOUT = 60_000;
 
   const openDialog = async (page: Page) => {
+    // Keep third-party player telemetry out of the NST API origin checks.
+    // The iframe URLs, attribution and outbound links are still asserted.
+    await page.route(/^https:\/\/sketchfab\.com\/models\/[a-f0-9]+\/embed(?:\?.*)?$/, async route => {
+      await route.fulfill({ contentType: "text/html", body: "<title>Sketchfab player test fixture</title>" });
+    });
     await stubHiiSurvey(page);
     await page.goto("/");
     await expect(page.locator(".map-host")).toBeVisible({ timeout: 20_000 });
