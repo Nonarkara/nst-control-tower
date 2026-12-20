@@ -34,7 +34,9 @@ export async function withinOperationsDeadline<T>(work: Promise<T>, timeoutMs = 
 export function summarizeRainWind(raw: HourlyWeather, now: number): Omit<RainWindPoint, "key" | "nameTh" | "lat" | "lng"> {
   const h = raw.hourly;
   const hourSeconds = 3600;
-  const firstHour = Math.ceil(now / (hourSeconds * 1000)) * hourSeconds;
+  const windowStart = Math.ceil(now / (hourSeconds * 1000)) * hourSeconds;
+  // Open-Meteo timestamps the preceding hour's precipitation sum at its end.
+  const firstHour = windowStart + hourSeconds;
   const byTime = new Map<number, number | null>();
   (h?.time ?? []).forEach((stamp, index) => {
     if (!Number.isInteger(stamp) || stamp < firstHour || stamp >= firstHour + 24 * hourSeconds || stamp % hourSeconds !== 0) return;
@@ -65,7 +67,7 @@ export function summarizeRainWind(raw: HourlyWeather, now: number): Omit<RainWin
     return Math.round(total * 10) / 10;
   };
   const peak = hours.filter(p => p.rainMm != null).sort((a, b) => b.rainMm! - a.rainMm!)[0];
-  return { hours, rain6hMm: sum(6), rain12hMm: sum(12), rain24hMm: sum(24), peakHourMm: peak?.rainMm ?? null, peakAt: peak?.at ?? null, windFromDeg: slots[0]?.windFromDeg ?? null, windKmh: slots[0]?.windKmh ?? null };
+  return { hours, rainWindowStartsAt: new Date(windowStart * 1000).toISOString(), rain6hMm: sum(6), rain12hMm: sum(12), rain24hMm: sum(24), peakHourMm: peak?.rainMm ?? null, peakAt: peak?.at ?? null, windFromDeg: slots[0]?.windFromDeg ?? null, windKmh: slots[0]?.windKmh ?? null };
 }
 
 export async function fetchFloodWeather(): Promise<{ points: RainWindPoint[]; fetchedAt: string }> {
@@ -73,7 +75,8 @@ export async function fetchFloodWeather(): Promise<{ points: RainWindPoint[]; fe
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${RAIN_TRANSECT.map(p => p.lat).join(",")}&longitude=${RAIN_TRANSECT.map(p => p.lng).join(",")}&hourly=precipitation,wind_speed_10m,wind_direction_10m&forecast_days=3&timeformat=unixtime&timezone=UTC`;
     const result = await fetchJsonOrThrow<HourlyWeather[]>(url, undefined, 12_000);
     if (!Array.isArray(result) || result.length !== RAIN_TRANSECT.length) throw new Error("Incomplete forecast transect");
-    return { points: result.map((r, i) => ({ ...RAIN_TRANSECT[i], ...summarizeRainWind(r, Date.now()) })), fetchedAt: new Date().toISOString() };
+    const now = Date.now();
+    return { points: result.map((r, i) => ({ ...RAIN_TRANSECT[i], ...summarizeRainWind(r, now) })), fetchedAt: new Date(now).toISOString() };
   }, 1800, true);
 }
 async function fetchTide(): Promise<FloodOperations["tide"]> {

@@ -18,9 +18,10 @@ describe("operational hourly forecast windows", () => {
     } finally { vi.useRealTimers(); }
   });
   it("sums only upcoming full hours, not today's elapsed rain", () => {
-    const r = summarizeRainWind({ hourly: { time, precipitation: time.map((_, i) => i < 14 ? 999 : 2), wind_direction_10m: time.map(() => 120), wind_speed_10m: time.map(() => 7) } }, now);
+    const r = summarizeRainWind({ hourly: { time, precipitation: time.map((_, i) => i < 15 ? 999 : 2), wind_direction_10m: time.map(() => 120), wind_speed_10m: time.map(() => 7) } }, now);
     expect(r.rain6hMm).toBe(12); expect(r.rain12hMm).toBe(24); expect(r.rain24hMm).toBe(48);
-    expect(r.hours[0].at).toBe("2026-10-20T14:00:00.000Z");
+    expect(r.rainWindowStartsAt).toBe("2026-10-20T14:00:00.000Z");
+    expect(r.hours[0].at).toBe("2026-10-20T15:00:00.000Z");
     expect(r.hours).toHaveLength(24);
   });
   it("does not call missing, negative or incomplete rain zero", () => {
@@ -39,9 +40,9 @@ describe("operational hourly forecast windows", () => {
     expect(summarizeRainWind({ hourly: { time: duplicate, precipitation: duplicate.map(() => 1) } }, now).rain6hMm).toBeNull();
   });
   it("handles out-of-order and invalid clocks without inventing first-hour wind", () => {
-    const mixed = [...time.filter((_, index) => index !== 14).reverse(), NaN, Infinity, time[14] + 90];
+    const mixed = [...time.filter((_, index) => index !== 15).reverse(), NaN, Infinity, time[15] + 90];
     const result = summarizeRainWind({ hourly: { time: mixed, wind_speed_10m: mixed.map(() => 10) } }, now);
-    expect(result.hours[0].at).toBe("2026-10-20T15:00:00.000Z");
+    expect(result.hours[0].at).toBe("2026-10-20T16:00:00.000Z");
     expect(result.windKmh).toBeNull();
     expect(result.rain6hMm).toBeNull();
   });
