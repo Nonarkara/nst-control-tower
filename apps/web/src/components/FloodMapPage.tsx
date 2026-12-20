@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { FeatureCollection, Point } from "geojson";
 import { hasDwrClassification, hasRainReading, hasRiverReading, OPERATIONAL_OBSERVATION_MAX_MIN } from "@nst/shared";
-import type { EwsStation, RainfallStation, WaterGauge } from "@nst/shared";
+import type { EwsStation, HiiTambonRisk, RainfallStation, WaterGauge } from "@nst/shared";
 import { FloodSourceDetails } from "./FloodSourceDetails";
 import { useFeed } from "../hooks/useFeed";
 import { API_BASE } from "../lib/apiBase";
@@ -10,6 +10,8 @@ import { areas, distanceKm, floodAssets, stationCoverage, stationKey, stationSta
 import type { Area, FloodMode, FloodStation, HistoryDataset, Profile, StationState } from "../lib/floodMapEvidence";
 import type { CctvCamera } from "../map/layers";
 import type { StationMark } from "./flood-map/FloodMapCanvas";
+import { joinSeasonalRecords, type TambonBoundaries } from "../lib/floodSeasonal";
+import { SeasonalHistory } from "./flood-map/SeasonalHistory";
 import { FloodProfile } from "./flood-map/FloodProfile";
 import "../styles/flood-map.css";
 
@@ -52,7 +54,15 @@ function webglAvailable(): boolean {
 }
 
 export default function FloodMapPage() {
-  const [mode, setMode] = useState<FloodMode>("current");
+  const [mode, setMode] = useState<FloodMode>(() => new URLSearchParams(location.search).has("history") ? "history" : "current");
+  const [view, setHistoryView] = useState<"satellite" | "seasonal" | "survey">(
+    () => new URLSearchParams(location.search).get("history") === "seasonal" ? "seasonal" : "satellite",
+  );
+  const [month, setMonth] = useState(() => Number(new Intl.DateTimeFormat("en", { month: "numeric", timeZone: "Asia/Bangkok" }).format(new Date())));
+  const [failedScene, setFailedScene] = useState("");
+  const seasonalMode = mode === "history" && view === "seasonal";
+  const satelliteMode = mode === "history" && view === "satellite";
+  const showMarks = mode === "scenario" || (mode === "history" && view === "survey");
   const [area, setArea] = useState<Area>("tha-dee");
   const [thai, setThai] = useState(true);
   const [terrain, setTerrain] = useState(true);
@@ -72,8 +82,11 @@ export default function FloodMapPage() {
   const ews = useFeed<EwsStation>(API_BASE + "/api/water/ews", 60_000, 25_000);
   const cameras = useFeed<CctvCamera>(cameraOpen && mode === "current" && selectedKey ? API_BASE + "/api/cctv/nst-municipality" : "", 300_000);
   const roads = useAsset<Survey>("/geo/nst/hii/road-levels.geojson", mode === "scenario");
-  const marks = useAsset<Survey>("/geo/nst/hii/flood-marks.geojson", mode !== "current");
-  const history = useAsset<HistoryIndex>(floodAssets + "/history-v1.json", mode === "history");
+  const marks = useAsset<Survey>("/geo/nst/hii/flood-marks.geojson", showMarks);
+  const history = useAsset<HistoryIndex>(floodAssets + "/history-v1.json", satelliteMode);
+  const tambons = useAsset<TambonBoundaries>(floodAssets + "/history/tambons.geojson", seasonalMode);
+  const hii = useFeed<HiiTambonRisk>(seasonalMode ? API_BASE + "/api/flood/history/monthly" : "", 3_600_000, 12_000);
+  const seasonal = useMemo(() => joinSeasonalRecords(tambons.data, hii.data, month), [tambons.data, hii.data, month]);
   const profiles = useAsset<Record<Area, Profile>>(terrainAssets + "/profiles.json", terrain && profileOpen);
   const profile = terrain && profileOpen ? profiles.data?.[area] ?? null : null;
   const label = (th: string, en: string) => thai ? th : en;
@@ -116,6 +129,7 @@ export default function FloodMapPage() {
   const selected = inView.find(station => stationKey(station) === selectedKey);
   const availableHistory = Array.isArray(history.data?.datasets) ? history.data.datasets.filter(validHistoryDataset) : [];
   const activeHistory = availableHistory.find(scene => scene.id === historyId) ?? availableHistory[0] ?? null;
+  const raster = satelliteMode && activeHistory && "image" in activeHistory ? activeHistory : null;
   const below = useMemo(() => roads.data?.features.filter(feature => Math.round(feature.properties.z * 100) < scenario).length ?? 0, [roads.data, scenario]);
   const nearestCamera = selected && cameraOpen ? cameras.data
     .filter(camera => camera.category === "water" && Number.isFinite(camera.lat) && Number.isFinite(camera.lng))
@@ -137,6 +151,12 @@ export default function FloodMapPage() {
   const sayTime = (value: string) => gaugeObservationTime(value, thai ? "th" : "en");
   const publishedAt = (value: string) => new Date(value).toLocaleString(thai ? "th-TH" : "en-GB", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" });
   const formatNumber = (number: number) => number.toLocaleString(thai ? "th-TH" : "en");
+  const acquisitionOption = (date: string) => new Intl.DateTimeFormat(thai ? "th-TH" : "en-GB", {
+    timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(new Date(date));
+  const monthName = (m: number) => new Intl.DateTimeFormat(thai ? "th-TH" : "en-GB", {
+    timeZone: "UTC", month: "long",
+  }).format(Date.UTC(2021, m - 1, 1));
   return <main className="flood-map-page" lang={thai ? "th" : "en"}>
     <header className="flood-map-header">
       <a href="/flood-ops">{label("← เฝ้าระวังน้ำท่วม", "← Flood Watch")}</a>
@@ -152,12 +172,35 @@ export default function FloodMapPage() {
         setArea(event.target.value as Area); setSelectedKey(""); setCameraOpen(false); setProfileIndex(50);
       }}>{Object.entries(areas).map(([key, value]) => <option value={key} key={key}>{thai ? value.th : value.en}</option>)}</select></label>
       <label><input type="checkbox" checked={terrain} onChange={event => setTerrain(event.target.checked)} /> {label("ภูมิประเทศ", "Terrain")}</label>
+      {mode === "history" && <div className="history-controls">
+        <label className="history-control-label">
+          <span className="visually-hidden">{label("หลักฐานย้อนหลัง", "History layer")}</span>
+          <select value={view} onChange={event => setHistoryView(event.target.value as typeof view)}>
+            <option value="satellite">{label("ดาวเทียม", "Satellite")}</option>
+            <option value="seasonal">{label("รายเดือน", "Seasonal records")}</option>
+            <option value="survey">{label("รอยคราบน้ำ", "Survey marks")}</option>
+          </select>
+        </label>
+        {satelliteMode && activeHistory && <label className="history-control-label">
+          <span className="visually-hidden">{label("ชุดข้อมูล", "Dataset")}</span>
+          <select value={activeHistory.id} onChange={event => { setFailedScene(""); setHistoryId(event.target.value); }}>
+            {availableHistory.map(scene => <option key={scene.id} value={scene.id}>{ "image" in scene ? acquisitionOption(scene.start) + " ICT" : scene.label}</option>)}
+          </select>
+        </label>}
+        {seasonalMode && <label className="history-control-label">{label("เดือน", "Month")} <select value={month} onChange={event => setMonth(Number(event.target.value))}>
+          {Array.from({ length: 12 }, (_, index) => index + 1).map(m => <option key={m} value={m}>{monthName(m)}</option>)}
+        </select></label>}
+      </div>}
+
     </div>
     <div className="flood-map-body">
       <div className="flood-map-spatial">
         {mapEnabled ? <Suspense fallback={<div className="flood-map-empty" role="status">{label("กำลังเปิดแผนที่", "Loading map")}</div>}>
           <FloodMapCanvas area={area} mode={mode} thai={thai} terrain={terrain} stationPoints={stationPoints} onStation={chooseStation}
-            roads={roads.data} marks={marks.data} scenarioCm={scenario} history={mode === "history" ? activeHistory : null}
+            roads={roads.data} marks={showMarks ? marks.data : null} scenarioCm={scenario}
+            history={satelliteMode ? activeHistory : null}
+            seasonal={seasonalMode && hii.data.length ? seasonal.shapes : null}
+            onHistoryError={setFailedScene}
             profile={profile} cursor={profile?.[profileIndex] ?? null} />
         </Suspense> : <div className="flood-map-empty" role="status">{label("แผนที่เปิดไม่ได้ ตรวจข้อมูลจากรายการด้านล่าง", "Map unavailable. The evidence panel remains available.")}</div>}
         <div className="flood-map-legend">
@@ -167,9 +210,21 @@ export default function FloodMapPage() {
             <span className="flood-map-dwr">● {label("สถานะ DWR", "DWR status")}</span>
             <span>● {label("ข้อมูลเก่าหรือขาด", "Older or missing")}</span>
           </>}
-          {mode !== "current" && <span className="flood-map-marks">● {label("รอยคราบน้ำท่วมที่สำรวจ", "Surveyed high-water marks")}</span>}
+          {showMarks && <span className="flood-map-marks">● {label("รอยคราบน้ำท่วมที่สำรวจ", "Surveyed high-water marks")}</span>}
           {mode === "scenario" && <><span className="flood-map-scenario">● {label("จุดถนนต่ำกว่าระดับ", "Survey points below level")}</span><span>● {label("จุดสำรวจอื่น", "Other survey points")}</span></>}
-          {mode === "history" && activeHistory && <span>{activeHistory.kind === "recurrent" ? label("พื้นที่ท่วมซ้ำซาก", "Recurring flood areas") : label("พื้นที่ตรวจพบน้ำท่วม", "Detected flooding")} · {label("เส้นประคือขอบเขตที่มีข้อมูล", "Dashed line shows valid coverage")}</span>}
+          {raster && failedScene !== raster.id && <>
+            <span className="history-key--flood">■ {label("ตรวจพบน้ำท่วม", "Detected flooding")}</span>
+            <span className="history-key--valid">■ {label("พื้นที่ที่ตีความได้", "Valid satellite coverage")}</span>
+            <span>{label("พื้นที่ไม่ระบายสี · ไม่มีข้อมูลที่ใช้ได้หรือแหล่งน้ำอ้างอิง", "Unshaded · no valid classification or reference water")}</span>
+          </>}
+          {satelliteMode && activeHistory && !raster && <span>{activeHistory.kind === "recurrent"
+            ? label("พื้นที่ท่วมซ้ำซาก", "Recurring flood areas") : label("พื้นที่ตรวจพบน้ำท่วม", "Detected flooding")} · {label("เส้นประคือขอบเขตที่มีข้อมูล", "Dashed line shows valid coverage")}</span>}
+          {seasonalMode && hii.data.length > 0 && <>
+            <span className="history-key--low">■ {label("1–3 ครั้ง", "1–3 records")}</span>
+            <span className="history-key--medium">■ {label("4–8 ครั้ง", "4–8 records")}</span>
+            <span className="history-key--high">■ {label("9 ครั้งขึ้นไป", "9+ records")}</span>
+            <span>{label("ขอบสีเทา · ไม่พบรายงานหรือไม่จัดชั้น", "Grey outline · unreported or unclassified")}</span>
+          </>}
           <span>┄ {label("ลุ่มน้ำย่อย", "Sub-basins")}</span>
           {terrain && <span>{label("เส้นระดับ 100 ม. · ซูมเพื่อดูช่วง 25 ม.", "100 m contours · 25 m when zoomed in")}</span>}
         </div>
@@ -209,15 +264,31 @@ export default function FloodMapPage() {
             </>}
           </details>
         </>}
-        {mode === "history" && <>
-          <h2>{label("หลักฐานน้ำท่วมย้อนหลัง", "Historical flood evidence")}</h2>
-          {activeHistory ? <>
-            <label>{label("ชุดข้อมูล", "Dataset")} <select value={activeHistory.id} onChange={event => setHistoryId(event.target.value)}>
-              {availableHistory.map(scene => <option key={scene.id} value={scene.id}>{scene.label}</option>)}
-            </select></label>
-            <p>{publishedAt(activeHistory.start)} – {publishedAt(activeHistory.end)} ICT</p>
-            <p>{label("แสดงผลเฉพาะบริเวณที่มีข้อมูลที่ใช้ได้", "Detection applies within the labelled coverage.")} <a href={activeHistory.sourceUrl}>GISTDA</a></p>
-          </> : <p role="status">{label("ยังไม่มีชั้นข้อมูลดาวเทียมและพื้นที่ท่วมซ้ำซากที่ตรวจสอบแล้ว", "Verified satellite and recurrence layers are unavailable.")} <a href="https://opendata.gistda.or.th/dataset/flood-disaster-data">GISTDA</a></p>}
+        {satelliteMode && <>
+          <h2>{label("ภาพตรวจพบน้ำท่วมย้อนหลัง", "Satellite flood detections")}</h2>
+          {activeHistory && failedScene !== activeHistory.id ? <>
+            <p className="history-time">{publishedAt(activeHistory.start)}{activeHistory.end !== activeHistory.start ? ` – ${publishedAt(activeHistory.end)}` : ""} ICT</p>
+            {raster ? <>
+              <p>{label("Sentinel-1 · Copernicus Global Flood Monitoring", "Sentinel-1 · Copernicus Global Flood Monitoring")}</p>
+              {raster.floodPixels === 0 && <p role="status">{label("ไม่พบสัญญาณน้ำท่วมในพื้นที่ที่ตีความได้ของภาพนี้", "No flooding detected within this acquisition’s valid coverage.")}</p>}
+              <p>{label("ภาพย้อนหลังที่ตรวจสอบแล้ว · มีข้อมูลใช้ได้เพียงบางส่วนของพื้นที่นำร่อง ตรวจเวลาภาพเทียบข้อมูลภาคสนาม", "Reviewed archive. Only part of the pilot has valid satellite coverage. Compare its acquisition time with field reports.")}</p>
+              <details className="history-attribution">
+                <summary>{label("ที่มาและวิธีอ่าน", "Source and coverage")}</summary>
+                <p>{label("ตัดพื้นที่ที่ระบบตีความไม่ได้และแหล่งน้ำอ้างอิงออก · ภาพแสดงผลที่ 40 ม.", "Coverage excludes masked and reference-water pixels. Display grid 40 m.")}</p>
+                <p>{label("จำนวนพิกเซลที่ตีความได้", "Valid analysis pixels")} {formatNumber(raster.validPixels)} · {label("ตรวจพบน้ำท่วม", "Detected flood pixels")} {formatNumber(raster.floodPixels)}</p>
+                <p>Contains modified Copernicus Emergency Management Service information {activeHistory.start.slice(0, 4)}.</p>
+                <a href={activeHistory.sourceUrl}>{label("ข้อมูลการถ่ายภาพ", "Acquisition metadata")}</a>
+              </details>
+            </> : <p>{label("แสดงผลเฉพาะบริเวณที่มีข้อมูลที่ใช้ได้", "Detection applies within the labelled coverage.")} <a href={activeHistory.sourceUrl}>GISTDA</a></p>}
+          </> : <p role="status">{activeHistory && failedScene === activeHistory.id
+            ? label("โหลดภาพนี้ไม่ได้ · ยังสรุปพื้นที่น้ำท่วมไม่ได้", "This acquisition failed to load. Flood coverage is unknown.")
+            : label("ยังไม่มีชั้นข้อมูลดาวเทียมและพื้นที่ท่วมซ้ำซากที่ตรวจสอบแล้ว", "Verified satellite and recurrence layers are unavailable.")}</p>}
+          <p className="flood-map-muted">{label("ชั้นข้อมูล GISTDA ยังไม่พร้อมใช้ใน NST", "GISTDA layers are unavailable in NST.")} <a href="https://disaster.gistda.or.th/services/open-api?type=flood">GISTDA</a></p>
+        </>}
+        {seasonalMode && <SeasonalHistory thai={thai} result={seasonal} total={hii.data.length} boundaryCount={tambons.data?.features.length ?? 0}
+          failed={!!hii.error || hii.fallbackTier === "unavailable"} loaded={hii.data.length > 0} />}
+        {mode === "history" && view === "survey" && <>
+          <h2>{label("รอยคราบน้ำสำรวจ", "Surveyed high-water marks")}</h2>
           <p>{label("รอยคราบน้ำจากการสำรวจ HII ปี 2568 · พายุปาบึก 2562 และฤดูน้ำท่วมทั่วไป", "HII survey, 2025 · Pabuk 2019 and ordinary seasonal high-water marks")}</p>
           <a href="https://nakhonsithammarat.thaiwater.net/flood-mark">{label("ดูรอยคราบน้ำและข้อมูลสำรวจ", "View flood-mark records")}</a>
         </>}

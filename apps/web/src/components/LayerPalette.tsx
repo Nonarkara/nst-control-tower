@@ -5,6 +5,7 @@ import {
   COMPUTED_LAYERS,
   LAYER_GROUP_LABEL,
   LENSES,
+  layerCanEnable,
   satelliteFreshness,
   type LayerGroup,
   type LayerId,
@@ -49,7 +50,7 @@ export function LayerPalette({ lens, onLensChange, enabled, onToggleLayer, count
     const m = new Map<LayerGroup, typeof ALL_LAYERS>();
     for (const g of GROUP_ORDER) m.set(g, []);
     for (const l of ALL_LAYERS) {
-      if (l.id === "satellite-esri" || l.id === "satellite-terrain") continue;
+      if (!layerCanEnable(l.id) || l.id === "satellite-esri" || l.id === "satellite-terrain") continue;
       m.get(l.group)?.push(l);
     }
     return m;

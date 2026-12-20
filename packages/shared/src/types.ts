@@ -969,11 +969,10 @@ export interface HiiTambonRisk {
   provCode: number;
   provT: string;
   provE: string;
-  count17yr: number;
+  count17yr: number | null;
   criteria: string;
   risk: string;
-  riskLevel: number; // 1=high 2=medium 3=low
-  centroid: [number, number];
+  riskLevel: number | null; // 1=high 2=medium 3=low
 }
 
 export interface FloodProneAreaSummary {

@@ -44,7 +44,7 @@ import { fetchWaterGauges, fetchRainfall, probeWaterGauges, probeRainfall } from
 import { fetchWaterBalance } from "./adapters/waterBalance.js";
 import { fetchNationalWaterways } from "./adapters/waterways.js";
 import { fetchHistoricalRainfall } from "./adapters/historicalRain.js";
-import { fetchNationalFloodProne } from "./adapters/floodProne.js";
+import { fetchHiiMonthlyHistory, fetchNationalFloodProne } from "./adapters/floodProne.js";
 import { fetchUnosit2021Exposure } from "./adapters/unosatExposure.js";
 import { fetchEwsStations, probeEwsStations } from "./adapters/dwrEws.js";
 import { fetchRidReservoirs } from "./adapters/rid.js";
@@ -437,6 +437,7 @@ app.get("/api/rainfall/historical", async (c) => {
   const lng = hasLng ? qLng : 99.93;
   return safeFeed(c, () => fetchHistoricalRainfall({ lat, lng }), "historical-rainfall");
 });
+app.get("/api/flood/history/monthly", async (c) => safeFeed(c, fetchHiiMonthlyHistory, "hii-monthly-history"));
 app.get("/api/flood/national-prone", async (c) => safeFeed(c, fetchNationalFloodProne, "national-flood-prone"));
 app.get("/api/flood/unosat-2021", async (c) => safeFeed(c, fetchUnosit2021Exposure, "unosat-2021-exposure"));
 app.get("/api/flood/south/risk", async (c) => safeFeed(c, fetchSouthernFloodRisk, "flooddash-south-risk"));

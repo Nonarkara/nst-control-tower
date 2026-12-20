@@ -79,8 +79,6 @@ import {
   floodRiskOverlayLayer,
   fisheriesLayer,
   nationalWaterwaysLayer,
-  nationalFloodProneLayer,
-  hiiTambonRiskLayer,
   unosatExposureLayer,
   floodRiskLayer,
   templeSpiresLayer,
@@ -1268,6 +1266,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   }>({ counts: {}, statuses: {}, enabled: new Set() });
 
   const onToggleLayer = useCallback((id: LayerId) => {
+    if (!layerCanEnable(id)) return;
     const fb = layerFeedbackRef.current;
     const turningOn = !fb.enabled.has(id);
     if (turningOn && !hasGoogleKey() && ["google-satellite", "google-traffic", "tile3d-buildings"].includes(id)) {
@@ -2108,12 +2107,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     // National waterways (NST province from Overpass API)
     if (enabledLayers.has("national-waterways") && nationalWaterways.data.length > 0)
       out.push(nationalWaterwaysLayer(nationalWaterways.data) as Layer);
-    // National flood-prone areas (data.go.th + HII 17-yr dataset)
-    if (enabledLayers.has("national-flood-prone") && nationalFloodProne.data.length > 0)
-      out.push(nationalFloodProneLayer(nationalFloodProne.data[0]!.floodProne.records) as Layer);
-    // HII tambon risk (17-year frequency)
-    if (enabledLayers.has("hii-tambon-risk") && nationalFloodProne.data.length > 0)
-      out.push(hiiTambonRiskLayer(nationalFloodProne.data[0]!.hiiRisk.records) as Layer);
+
     // UNOSAT 2021 population exposure
     if (enabledLayers.has("unosat-2021-exposure") && unosatExposure.data.length > 0)
       out.push(unosatExposureLayer(unosatExposure.data[0]!.tambonRecords) as Layer);

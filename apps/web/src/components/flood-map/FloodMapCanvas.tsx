@@ -5,6 +5,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { FeatureCollection, LineString, Point } from "geojson";
 import { areas, floodAssets, terrainAssets, type Area, type FloodMode, type HistoryDataset, type Profile } from "../../lib/floodMapEvidence";
 
+import type { SeasonalShapes } from "../../lib/floodSeasonal";
 import { contourLayers, contourSource, reliefSource, useContourOverviewLabels } from "../../map/terrainReference";
 
 setWorkerUrl(workerUrl);
@@ -21,13 +22,14 @@ const places = [
 ];
 export interface StationMark { key: string; kind: string; state: string; color: string }
 
-export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoints, onStation, roads, marks, scenarioCm, history, profile, cursor }:
+export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoints, onStation, roads, marks, scenarioCm, history, seasonal, profile, cursor, onHistoryError }:
   {
     area: Area; mode: FloodMode; thai: boolean; terrain: boolean;
     stationPoints: FeatureCollection<Point, StationMark>; onStation: (id: string) => void;
     roads: FeatureCollection<Point, { z: number }> | null;
     marks: FeatureCollection<Point, { z: number; set: string }> | null;
-    scenarioCm: number; history: HistoryDataset | null; profile: Profile | null; cursor: Profile[number] | null;
+    scenarioCm: number; history: HistoryDataset | null; seasonal: SeasonalShapes | null;
+    onHistoryError: (id: string) => void; profile: Profile | null; cursor: Profile[number] | null;
   }) {
   const map = useRef<MapRef>(null);
   const [ready, setReady] = useState(false);
@@ -66,6 +68,10 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
       onError={event => {
         if (!map.current?.getMap().loaded() && !ready && /webgl|context/i.test(event.error?.message ?? "")) setFailed(true);
         if (/contours|relief/.test(String(("sourceId" in event && event.sourceId) || event.error?.message))) setTerrainFailed(true);
+        if (history && "image" in history &&
+          /history-satellite|ENSEMBLE_FLOOD_/.test(String(("sourceId" in event && event.sourceId) || event.error?.message))) {
+          onHistoryError(history.id);
+        }
       }}
       interactiveLayerIds={mode === "current" ? ["stations", ...(tiles ? ["contours", "minor-contours"] : [])] : tiles ? ["contours", "minor-contours"] : []}
       onClick={event => {
@@ -83,6 +89,22 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
       {tiles && <Source id="contours" {...contourSource(origin)}>
         {contourLayers(true).map(layer => <Layer key={layer.id} {...layer} />)}
       </Source>}
+      {history && "image" in history && <Source key={history.id} id="history-satellite" type="image"
+        url={floodAssets + "/history/" + history.image}
+        coordinates={[[history.bbox[0], history.bbox[3]], [history.bbox[2], history.bbox[3]],
+          [history.bbox[2], history.bbox[1]], [history.bbox[0], history.bbox[1]]]}>
+        <Layer id="history-satellite" type="raster" paint={{ "raster-resampling": "nearest", "raster-fade-duration": 0 }} />
+      </Source>}
+      {seasonal && <Source id="history-month" type="geojson" data={seasonal}>
+        <Layer id="history-month-fill" type="fill" filter={[">=", ["get", "severity"], 0]} paint={{
+          "fill-color": ["match", ["get", "severity"], 3, "#b385db", 2, "#8865ad", 1, "#5e527f", "#59636b"],
+          "fill-opacity": .63,
+        }} />
+        <Layer id="history-month-boundaries" type="line" paint={{
+          "line-color": ["case", ["<", ["get", "severity"], 0], "#53606a", "#e3cee9"],
+          "line-opacity": .66, "line-width": .85,
+        }} />
+      </Source>}
       <Source id="subbasins" type="geojson" data={terrainAssets + "/subbasins.geojson"}>
         <Layer id="subbasins" type="line" paint={{ "line-color": "#c0a3d0", "line-opacity": .64, "line-width": 1, "line-dasharray": [3, 3] }} />
       </Source>
@@ -92,7 +114,7 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
       <Source id="municipality" type="geojson" data="/geo/nst/boundary.geojson">
         <Layer id="municipality" type="line" paint={{ "line-color": "#d1e0d8", "line-width": 1.35, "line-dasharray": [5, 3] }} />
       </Source>
-      {history && <>
+      {history && "areas" in history && <>
         <Source id="history-coverage" type="geojson" data={history.coverage}>
           <Layer id="history-coverage" type="line" paint={{ "line-color": "#dce6ed", "line-width": 2, "line-dasharray": [2, 3] }} />
         </Source>

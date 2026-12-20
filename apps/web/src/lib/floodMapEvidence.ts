@@ -48,7 +48,7 @@ export function stationCoverage<T extends { observedAt: string }>(
   return floodSourceCoverage(feed.data, usable, feed.fallbackTier, feed.excludedStationCount, feed.note);
 }
 
-export interface HistoryDataset {
+interface HistoryMetadata {
   id: string;
   kind: "detected" | "recurrent";
   start: string;
@@ -56,23 +56,44 @@ export interface HistoryDataset {
   /** The publisher's acquisition or recurrence definition. */
   label: string;
   sourceUrl: string;
-  coverage: FeatureCollection<Polygon | MultiPolygon>;
-  areas: FeatureCollection<Polygon | MultiPolygon>;
 }
 
-/** Prepared, reviewed, same-origin assets. Keep missing or incomplete coverage explicit. */
+export type PolygonHistory = HistoryMetadata & {
+  coverage: FeatureCollection<Polygon | MultiPolygon>;
+  areas: FeatureCollection<Polygon | MultiPolygon>;
+};
+
+export type RasterHistory = HistoryMetadata & {
+  kind: "detected";
+  image: string;
+  bbox: [number, number, number, number];
+  validPixels: number;
+  floodPixels: number;
+};
+
+export type HistoryDataset = PolygonHistory | RasterHistory;
+
+/** Only accept reviewed same-origin imagery or paired coverage and detections. */
 export function validHistoryDataset(dataset: HistoryDataset): boolean {
   if (dataset == null || typeof dataset !== "object") return false;
   const start = Date.parse(dataset.start);
   const end = Date.parse(dataset.end);
-  const polygons = (value: HistoryDataset["coverage"]) => value?.type === "FeatureCollection"
+  if (typeof dataset.id !== "string" || !dataset.id.trim() || typeof dataset.label !== "string" || !dataset.label.trim()
+    || (dataset.kind !== "detected" && dataset.kind !== "recurrent") || !Number.isFinite(start) || !Number.isFinite(end) || end < start
+    || typeof dataset.sourceUrl !== "string") return false;
+  if ("image" in dataset) {
+    if (dataset.kind !== "detected" || !/^https:\/\/catalogue\.services\.eodc\.eu\/collections\/GFM\/items\//.test(dataset.sourceUrl)
+      || !/^ENSEMBLE_FLOOD_[A-Z0-9_]+\.png$/.test(dataset.image) || !Array.isArray(dataset.bbox) || dataset.bbox.length !== 4
+      || !dataset.bbox.every(Number.isFinite)) return false;
+    const [west, south, east, north] = dataset.bbox;
+    return west >= 98 && east <= 102 && south >= 6 && north <= 11 && west < east && south < north
+      && Number.isInteger(dataset.validPixels) && dataset.validPixels > 0
+      && Number.isInteger(dataset.floodPixels) && dataset.floodPixels >= 0 && dataset.floodPixels <= dataset.validPixels;
+  }
+  const polygons = (value: PolygonHistory["coverage"]) => value?.type === "FeatureCollection"
     && Array.isArray(value.features) && value.features.every(f => f?.type === "Feature" &&
       (f.geometry?.type === "Polygon" || f.geometry?.type === "MultiPolygon") && Array.isArray(f.geometry.coordinates));
-  return typeof dataset.id === "string" && !!dataset.id.trim()
-    && typeof dataset.label === "string" && !!dataset.label.trim()
-    && (dataset.kind === "detected" || dataset.kind === "recurrent")
-    && Number.isFinite(start) && Number.isFinite(end) && end >= start
-    && typeof dataset.sourceUrl === "string" && /^https:\/\/[a-z0-9.-]+\.gistda\.or\.th\//i.test(dataset.sourceUrl)
+  return /^https:\/\/[a-z0-9.-]+\.gistda\.or\.th\//i.test(dataset.sourceUrl)
     && polygons(dataset.areas) && polygons(dataset.coverage) && dataset.coverage.features.length > 0;
 }
 

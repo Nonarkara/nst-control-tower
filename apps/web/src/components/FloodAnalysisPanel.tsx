@@ -352,19 +352,19 @@ export function FloodAnalysisPanel({
       {floodProneSummary && (
         <section className="flood-section" aria-label="National flood-prone areas">
           <PanelHeader
-            title="NATIONAL FLOOD-PRONE AREAS"
+            title="HISTORICAL FLOOD DATA SOURCES"
             source="data.go.th + HII 17-yr"
           />
           {floodProneSummary.fp && (
             <div className="flood-section">
-              <p className="flood-label">data.go.th provincial flood-prone ({floodProneSummary.fp.totalRecords} records)</p>
+              <p className="flood-label">data.go.th Uthai Thani reference ({floodProneSummary.fp.totalRecords} records)</p>
               <RiskList entries={Object.entries(floodProneSummary.fp.byRiskLevel)} />
             </div>
           )}
           {floodProneSummary.hii && (
             <div className="flood-section">
               <p className="flood-label">
-                HII 17-year tambon risk ({floodProneSummary.hii.totalTambonRecords.toLocaleString()} <span lang="th">ตำบล</span>)
+                HII historical tambon-month records ({floodProneSummary.hii.totalTambonRecords.toLocaleString()})
               </p>
               <RiskList entries={Object.entries(floodProneSummary.hii.byRisk)} unit="ตำบล" />
             </div>

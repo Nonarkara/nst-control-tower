@@ -162,8 +162,14 @@ export type MapViewState =
   | { kind: "lens"; lensId: LensId }
   | { kind: "custom"; label: string };
 
-export function layerCanEnable(_id: LayerId): boolean {
-  return true;
+// Historical approximations remain catalogued for reproducibility. The operational
+// map links to reviewed History evidence with dates, boundaries and coverage.
+const UNVERIFIED_OPERATIONAL_LAYERS = new Set<LayerId>([
+  "historical-floods", "flood-extent-2025", "flood-risk-zones", "flood-risk-overlay",
+  "national-flood-prone", "hii-tambon-risk", "alphaearth-floodprone",
+]);
+export function layerCanEnable(id: LayerId): boolean {
+  return !UNVERIFIED_OPERATIONAL_LAYERS.has(id);
 }
 
 export interface Lens {

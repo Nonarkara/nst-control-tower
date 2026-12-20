@@ -100,3 +100,42 @@
   .flood-map-page button:not(.maplibregl-ctrl button), .flood-map-page select { min-height: 44px; }
   .flood-map-evidence summary { min-height: 44px; }
 }
+
+.history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.history-controls .history-control-label { margin-inline-start: 5px; }
+.flood-map-page .history-controls select {
+  min-height: 44px;
+  border-radius: 0;
+}
+.history-key--flood { color: #9adfff; }
+.history-key--valid { color: #bcd6d2; }
+.history-key--low { color: #b5acd0; }
+.history-key--medium { color: #c9a5ed; }
+.history-key--high { color: #edd5fa; }
+.history-time { font-weight: 700; }
+.seasonal-history input {
+  display: block;
+  min-height: 44px;
+  width: 100%;
+  box-sizing: border-box;
+  background: #1c2e38;
+  border: 1px solid #526975;
+  padding-inline: 8px;
+  color: #edf4f6;
+  font: inherit;
+}
+.seasonal-history table { width: 100%; border-collapse: collapse; text-align: start; margin-block: 8px; }
+.seasonal-history :is(td, th) { border-bottom: 1px solid #405968; padding: 5px 0; text-align: left; }
+.seasonal-history :is(td, th):last-child { text-align: right; padding-inline-start: 8px; white-space: nowrap; }
+.seasonal-history tbody th { font-weight: 600; }
+.seasonal-history tbody th small { display: block; font-weight: 400; color: #becfd6; }
+@media (max-width: 700px) {
+  .history-controls { width: 100%; gap: 4px; }
+  .history-controls .history-control-label { margin-inline-start: 0; }
+}
