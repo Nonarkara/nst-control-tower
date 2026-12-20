@@ -26,15 +26,23 @@ test("a slow or failed satellite image keeps coverage unknown and retries in pla
     const selected = await dataset.inputValue();
     const place = page.locator(".flood-map-elevation").filter({ hasText: /^100 m$/ });
     await expect(place).toBeVisible();
-    const position = await place.boundingBox();
+    // The retry button may scroll the document. Only movement within the map changes the camera.
+    const positionInMap = () => place.evaluate(element => {
+      const marker = element.getBoundingClientRect();
+      const map = element.closest(".flood-map-view")!.getBoundingClientRect();
+      return { x: marker.x - map.x, y: marker.y - map.y };
+    });
+    const position = await positionInMap();
 
     await page.clock.fastForward(13_000);
     await expect(page.getByText("This acquisition failed to load. Flood coverage is unknown.")).toBeVisible();
     await expect(page.locator(".history-key--valid")).toHaveCount(0);
-    await page.getByRole("button", { name: "Retry acquisition" }).press("Enter");
+    const retry = page.getByRole("button", { name: "Retry acquisition" });
+    await retry.scrollIntoViewIfNeeded();
+    await retry.press("Enter");
     await expect(page.locator(".history-key--valid")).toBeVisible();
     await expect(dataset).toHaveValue(selected);
-    expect(await place.boundingBox()).toEqual(position);
+    expect(await positionInMap()).toEqual(position);
   } finally {
     release();
   }
