@@ -8,9 +8,12 @@ interface Props {
   boundaryCount: number;
   failed: boolean;
   loaded: boolean;
+  boundaryFailed: boolean;
+  onRetry: () => void;
+  onRetryBoundaries: () => void;
 }
 
-export function SeasonalHistory({ thai, result, total, boundaryCount, failed, loaded }: Props) {
+export function SeasonalHistory({ thai, result, total, boundaryCount, failed, loaded, boundaryFailed, onRetry, onRetryBoundaries }: Props) {
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
   const t = (th: string, en: string) => thai ? th : en;
@@ -24,10 +27,15 @@ export function SeasonalHistory({ thai, result, total, boundaryCount, failed, lo
     {!loaded && <p role="status">{failed
       ? t("โหลดข้อมูล HII ไม่ได้ · จำนวนครั้งยังไม่ทราบ", "HII records unavailable. The flood count is unknown.")
       : t("กำลังโหลดบันทึก HII", "Loading HII records")}</p>}
+    {failed && <button type="button" onClick={onRetry}>{t("ลองโหลดบันทึก HII อีกครั้ง", "Retry HII records")}</button>}
     {loaded && <>
-      <p>{t(`${result.reporting}/${result.rows.length} ตำบลมีจำนวนครั้งในเดือนนี้`,
-        `${result.reporting} of ${result.rows.length} tambons have a count for this month.`)}</p>
-      {!boundaryCount && <p role="status">{t("ขอบเขตตำบลไม่พร้อม · ดูจากตาราง", "Boundaries unavailable. The table remains available.")}</p>}
+      <p>{boundaryCount ? t(`${result.reporting}/${result.rows.length} ตำบลมีจำนวนครั้งในเดือนนี้`,
+        `${result.reporting} of ${result.rows.length} tambons have a count for this month.`)
+        : t(`พบจำนวนครั้งในบันทึกเดือนนี้ ${result.reporting} ตำบล`, `This month has counts for ${result.reporting} tambons in the source records.`)}</p>
+      {!boundaryCount && <p role="status">{boundaryFailed
+        ? t("ขอบเขตตำบลไม่พร้อม · ดูจากตาราง", "Boundaries unavailable. The table remains available.")
+        : t("กำลังโหลดขอบเขตตำบล", "Loading tambon boundaries")}</p>}
+      {boundaryFailed && <button type="button" onClick={onRetryBoundaries}>{t("ลองโหลดขอบเขตอีกครั้ง", "Retry boundaries")}</button>}
       <label>{t("ค้นหาตำบลหรืออำเภอ", "Find a tambon or district")} <input type="search" value={query}
         onChange={e => { setQuery(e.target.value); setShowAll(false); }} /></label>
       <table>

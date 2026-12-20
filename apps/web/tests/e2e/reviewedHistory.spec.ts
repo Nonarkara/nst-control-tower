@@ -6,15 +6,15 @@ test("the selected satellite acquisition keeps the camera and marks missing imag
   await page.getByRole("button", { name: "English" }).click();
   const select = page.getByRole("combobox", { name: "Dataset", exact: true });
   await select.selectOption({ value: "ENSEMBLE_FLOOD_20241216T113554_VV_AS020M_E048N003T3" });
-  const place = page.getByText("Pak Nakhon", { exact: true }).first();
+  const place = page.locator(".flood-map-elevation").filter({ hasText: /^100 m$/ });
   await expect(place).toBeVisible();
   const before = await place.boundingBox();
   const second = page.waitForResponse(r => r.ok() && r.url().endsWith("20241215T231109_VV_AS020M_E048N003T3.png"));
   await select.selectOption({ value: "ENSEMBLE_FLOOD_20241215T231109_VV_AS020M_E048N003T3" });
   await second;
   await expect(page.getByText(/16 Dec 2024.*06:11/)).toBeVisible();
-  expect(await place.boundingBox()).toEqual(before);
   await expect(page.locator(".history-key--valid")).toContainText("Valid satellite coverage");
+  expect(await place.boundingBox()).toEqual(before);
 
   await page.route("**/history/ENSEMBLE_FLOOD_*.png", r => r.fulfill({ status: 503 }));
   await page.reload();

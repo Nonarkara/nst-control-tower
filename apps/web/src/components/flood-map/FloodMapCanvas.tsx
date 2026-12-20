@@ -22,18 +22,21 @@ const places = [
 ];
 export interface StationMark { key: string; kind: string; state: string; color: string }
 
-export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoints, onStation, roads, marks, scenarioCm, history, seasonal, profile, cursor, onHistoryError }:
+export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoints, onStation, roads, marks, scenarioCm, history, imageRequest, imageRetry, seasonal, profile, cursor, onHistoryStatus, onMapStatus, mapUnavailable }:
   {
     area: Area; mode: FloodMode; thai: boolean; terrain: boolean;
     stationPoints: FeatureCollection<Point, StationMark>; onStation: (id: string) => void;
     roads: FeatureCollection<Point, { z: number }> | null;
     marks: FeatureCollection<Point, { z: number; set: string }> | null;
     scenarioCm: number; history: HistoryDataset | null; seasonal: SeasonalShapes | null;
-    onHistoryError: (id: string) => void; profile: Profile | null; cursor: Profile[number] | null;
+    imageRequest: string; imageRetry: number;
+    onHistoryStatus: (request: string, state: "ready" | "failed") => void;
+    onMapStatus: (status: "ready" | "unavailable") => void; mapUnavailable: boolean;
+    profile: Profile | null; cursor: Profile[number] | null;
   }) {
   const map = useRef<MapRef>(null);
   const [ready, setReady] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
   const [terrainFailed, setTerrainFailed] = useState(false);
   const [zoom, setZoom] = useState(10);
   const [contour, setContour] = useState<number | null>(null);
@@ -49,8 +52,27 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
     const [sw, ne] = areas[area].bounds;
     map.current?.fitBounds([[...sw], [...ne]], { padding: 28, duration: 0 });
   }, [area, ready]);
-  if (failed) return <div className="flood-map-empty" role="status">{thai ? "แผนที่เปิดไม่ได้ ตรวจข้อมูลจากรายชื่อสถานีด้านล่าง" : "Map unavailable. Use the station list below."}</div>;
-  return <div className="flood-map-view">
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => map.current?.resize());
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    const instance = map.current?.getMap();
+    if (!instance || !ready) return;
+    const lost = () => onMapStatus("unavailable");
+    const restored = () => onMapStatus("ready");
+    instance.on("webglcontextlost", lost);
+    instance.on("webglcontextrestored", restored);
+    return () => {
+      instance.off("webglcontextlost", lost);
+      instance.off("webglcontextrestored", restored);
+    };
+  }, [ready, onMapStatus]);
+
+  return <div ref={host} className={`flood-map-view${mapUnavailable ? " flood-map-view--suspended" : ""}`} inert={mapUnavailable}>
     <MapView
       ref={map} initialViewState={initialView} mapStyle={baseStyle} minZoom={8} maxZoom={16}
       maxPitch={0} dragRotate={false} touchPitch={false} attributionControl={false}
@@ -63,14 +85,23 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
         }
         event.target.addImage("recurrent-hatch", { width: size, height: size, data: pattern });
         setReady(true);
+        onMapStatus("ready");
+      }}
+      onSourceData={event => {
+        // MapLibre also emits metadata when a source is removed.
+        if (history && "image" in history && event.sourceId === imageRequest && event.sourceDataType === "metadata"
+          && event.target.getSource(imageRequest)?.loaded()) {
+          onHistoryStatus(imageRequest, "ready");
+        }
       }}
       onZoom={event => setZoom(event.viewState.zoom)}
       onError={event => {
-        if (!map.current?.getMap().loaded() && !ready && /webgl|context/i.test(event.error?.message ?? "")) setFailed(true);
-        if (/contours|relief/.test(String(("sourceId" in event && event.sourceId) || event.error?.message))) setTerrainFailed(true);
-        if (history && "image" in history &&
-          /history-satellite|ENSEMBLE_FLOOD_/.test(String(("sourceId" in event && event.sourceId) || event.error?.message))) {
-          onHistoryError(history.id);
+        const message = event.error?.message ?? "";
+        const source = "sourceId" in event ? event.sourceId : null;
+        if (!ready && /webgl|context/i.test(message)) onMapStatus("unavailable");
+        if (/contours|relief/.test(String(source || message))) setTerrainFailed(true);
+        if (history && "image" in history && (source === imageRequest || (!source && message.includes(history.image)))) {
+          onHistoryStatus(imageRequest, "failed");
         }
       }}
       interactiveLayerIds={mode === "current" ? ["stations", ...(tiles ? ["contours", "minor-contours"] : [])] : tiles ? ["contours", "minor-contours"] : []}
@@ -89,8 +120,8 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
       {tiles && <Source id="contours" {...contourSource(origin)}>
         {contourLayers(true).map(layer => <Layer key={layer.id} {...layer} />)}
       </Source>}
-      {history && "image" in history && <Source key={history.id} id="history-satellite" type="image"
-        url={floodAssets + "/history/" + history.image}
+      {ready && history && "image" in history && <Source key={imageRequest} id={imageRequest} type="image"
+        url={floodAssets + "/history/" + history.image + (imageRetry ? `?retry=${imageRetry}` : "")}
         coordinates={[[history.bbox[0], history.bbox[3]], [history.bbox[2], history.bbox[3]],
           [history.bbox[2], history.bbox[1]], [history.bbox[0], history.bbox[1]]]}>
         <Layer id="history-satellite" type="raster" paint={{ "raster-resampling": "nearest", "raster-fade-duration": 0 }} />

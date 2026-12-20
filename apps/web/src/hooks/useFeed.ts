@@ -169,6 +169,11 @@ export function useFeed<T>(path: string, pollMs: number, requestTimeoutMs?: numb
       setState(readLocal<T>(path, maxLocalEvidenceAgeMs) ?? emptyInitial<T>());
     }
 
+    if (!path) {
+      runRef.current = async () => {};
+      return;
+    }
+
     const run = async () => {
       clearTimeout(pollId);
       inflight.current?.abort();
