@@ -113,13 +113,6 @@ function situation(raw: number | null | undefined): WaterGauge["situationLevel"]
   return s >= 1 && s <= 5 ? (s as 1 | 2 | 3 | 4 | 5) : null;
 }
 
-function trendFrom(riseMh: number | null | undefined): WaterGauge["trend"] {
-  if (riseMh == null) return "stable";
-  if (riseMh > 0.01) return "rising";
-  if (riseMh < -0.01) return "falling";
-  return "stable";
-}
-
 export function mapRelayWater(rows: RelayWater[]): { gauges: WaterGauge[]; silent: number } {
   let silent = 0;
   const gauges: WaterGauge[] = [];
@@ -132,6 +125,7 @@ export function mapRelayWater(rows: RelayWater[]): { gauges: WaterGauge[]; silen
     }
     const bank = r.meta?.min_bank ?? null;
     const level = r.wl_msl ?? null;
+    const rate = r.indicator?.rise_m_h;
     gauges.push({
       id: String(r.key),
       name: r.name_th ?? "—",
@@ -144,7 +138,9 @@ export function mapRelayWater(rows: RelayWater[]): { gauges: WaterGauge[]; silen
       // positive = over the bank, negative = freeboard (WaterGauge contract)
       diffFromBank: level != null && bank != null ? Math.round((level - bank) * 100) / 100 : null,
       situationLevel: situation(r.situation_level),
-      trend: trendFrom(r.indicator?.rise_m_h),
+      trend: "unknown",
+      trendComparedAt: null,
+      reportedTrend: rate != null && Number.isFinite(rate) ? { value: rate, unit: "m/h" } : null,
       riverName: r.meta?.river ?? "",
       amphoe: nearestAmphoe(r.lat, r.lng),
       observedAt,

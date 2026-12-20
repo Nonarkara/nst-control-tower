@@ -4,7 +4,7 @@ import type { SituationHeadline as Reading } from "../lib/situationHeadline";
 import { STATUS, type StatusLevel } from "../lib/status";
 import { statusStyle } from "../lib/cityStatus";
 import { useLocale } from "../hooks/useLocale";
-import { bankDistance, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
+import { bankDistance, gaugeComparison, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
 
 const mapActions: Record<StatusLevel, { th: string; en: string }> = {
   critical: { th: "ประสานเวรทันที", en: "Duty response now" },
@@ -42,6 +42,7 @@ export function SituationHeadline({ reading: h, source, tier, onFocus, onOpenCam
     ? `${label} · ${[distance.value, distance.relation].filter(Boolean).join(" ")}`
     : h.headline;
   const trend = gauge && gaugeTrend(gauge, lang);
+  const comparison = gauge && gaugeComparison(gauge, lang);
 
   if (onOpenBrief) return (
     <section className="map-situation" aria-label="Water map readout" style={statusStyle(h.level)} lang={lang}>
@@ -80,6 +81,7 @@ export function SituationHeadline({ reading: h, source, tier, onFocus, onOpenCam
       {measured && <details className="situation-headline__detail">
         <summary>{th ? "ค่าตรวจวัดและเกณฑ์" : "Reading and reference"}</summary>
         <p>{h.detail}</p>
+        {comparison && <p>{comparison}</p>}
       </details>}
     </section>
   );

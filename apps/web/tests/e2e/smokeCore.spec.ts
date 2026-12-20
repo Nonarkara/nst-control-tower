@@ -456,7 +456,7 @@ for (const [width, height] of [[390, 844], [1024, 900], [1440, 900]]) {
       json: { features: [], meta: { ...meta, fallbackTier: "unavailable", note: "DWR origin unreachable" } },
     }));
     await page.goto("/");
-    const button = page.getByRole("button", { name: /FLOOD 1\/3.*Open source details/ });
+    const button = page.getByRole("button", { name: /Feeds 1\/3.*Open source details/ });
     await expect(button).toBeVisible();
     const bounds = await button.boundingBox();
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);

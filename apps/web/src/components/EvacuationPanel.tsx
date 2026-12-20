@@ -24,11 +24,6 @@ interface Props {
   onOpenCamera: (camera: CctvCamera) => void;
   /** Stations actually reporting right now, per evidence type. */
   coverage: EvacCoverage;
-  /**
-   * Age of the gauge telemetry this ranking is built from. This panel decides
-   * who gets moved first, so it must show how old its own evidence is — the two
-   * sibling rail panels (SensorInsights, LevelWatch) already do.
-   */
   ageMinutes?: number | null;
   fallbackTier?: FallbackTier;
 }
@@ -117,9 +112,9 @@ export function EvacuationPanel({ rows, summary, loading, years, onFocus, onOpen
     <section className="panel" aria-label="Who to move first">
       <PanelHeader
         title={thai ? "ลำดับตรวจสอบหมู่บ้าน" : "Village priorities"}
+        source={thai ? "สถานีระดับน้ำ" : "River gauge feed"}
         ageMinutes={ageMinutes}
         fallbackTier={fallbackTier}
-        source="data.go.th·thaiwater·ews"
       />
       {loading ? (
         <p className="note">Loading the village flood-risk register…</p>
@@ -132,7 +127,7 @@ export function EvacuationPanel({ rows, summary, loading, years, onFocus, onOpen
               : ` · ~${fmt(summary.needHelpMoveNow)} bedridden/homebound residents`)}
             {thai ? ` · เตรียมพร้อม ${summary.getReady} · เฝ้าระวัง ${summary.watch}` : ` · ${summary.getReady} to prepare · ${summary.watch} to watch`}
           </p>
-          <p className="note">{thai
+          <p className="note">{coverage.warnings === 0 && (thai ? "สถานะเตือน DWR ยังไม่ยืนยัน · " : "DWR warning status unconfirmed. ")}{thai
             ? "สถานีใกล้หมู่บ้านอาจอยู่คนละลุ่มน้ำ ให้ยืนยันสภาพพื้นที่และการอพยพกับเจ้าหน้าที่ท้องถิ่น"
             : "Nearby stations can be in a different catchment. Confirm village conditions and evacuation decisions with the responsible local authority."}</p>
           {preview.length === 0 ? (

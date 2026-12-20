@@ -142,7 +142,7 @@ export function buildSituationHeadline(opts: {
     return {
       level: "critical",
       headline: `${place(over)} is over its bank${above}`,
-      detail: `Water level ${lvl} · ${over.trend}${over.amphoe ? ` · ${over.amphoe}` : ""}`,
+      detail: `Water level ${lvl} · ${over.trend === "unknown" ? "Trend unconfirmed" : over.trend}${over.amphoe ? ` · ${over.amphoe}` : ""}`,
       action: `Warn residents along ${over.riverName || "this waterway"} and send the response team. Confirm on the nearest camera.`,
       freshness,
       gauge: over,

@@ -6,18 +6,27 @@ vi.mock("./floodDashRelay.js", async importOriginal => ({
   fetchRelay: vi.fn(),
 }));
 import { fetchRelay } from "./floodDashRelay.js";
-import { fetchFloodObservations } from "./floodOperations.js";
 import { buildDeskAnswer, riverPart, withSource } from "./mayorDesk.js";
 
 const now = Date.parse("2026-10-29T00:20:00Z");
 const observation = "2026-10-29T00:10:00.000Z";
-const fetchedAt = "2026-10-29T00:18:00.000Z";
+const fetchedAt = "2026-10-29T00:19:30.000Z";
 const water = { key: "current", name_th: "Test gauge", lat: 8.43, lng: 99.96,
   obs_time: observation, age_min: 10, meta: { min_bank: 3 }, wl_msl: 1 };
 const rain = { key: "current-rain", name_th: "Test rain", lat: 8.43, lng: 99.96,
   obs_time: observation, age_min: 10, rain_24h: 0 };
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(now); });
-afterEach(() => vi.useRealTimers());
+let fetchFloodObservations: typeof import("./floodOperations.js").fetchFloodObservations;
+let fetchWaterGauges: typeof import("./thaiwater.js").fetchWaterGauges;
+beforeEach(async () => {
+  vi.resetModules();
+  vi.mocked(fetchRelay).mockReset();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ThaiWater unavailable"); }));
+  ({ fetchFloodObservations } = await import("./floodOperations.js"));
+  ({ fetchWaterGauges } = await import("./thaiwater.js"));
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it("carries excluded stations through normalization into the mayor's coverage and wording", async () => {
   const relay: RelayResponse = { generated_at: fetchedAt, relayFetchedAt: fetchedAt,
@@ -48,7 +57,7 @@ it("does not invent missing stations when every relayed row is usable", async ()
 });
 
 it("recovers direct river observations during relay loss without promoting a malformed rain response", async () => {
-  vi.mocked(fetchRelay).mockRejectedValueOnce(new Error("relay offline"));
+  vi.mocked(fetchRelay).mockRejectedValue(new Error("relay offline"));
   const fetch = vi.fn(async (url: string) => Response.json({
     data: url.includes("/waterlevel?") ? [{
       id: 1, waterlevel_msl: 1, situation_level: 2.9, waterlevel_datetime: observation,
@@ -67,14 +76,14 @@ it("recovers direct river observations during relay loss without promoting a mal
 
 it("keeps relayed river evidence during rain failure and returns to the relay after recovery", async () => {
   vi.mocked(fetchRelay)
-    .mockResolvedValueOnce({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, relayFromCache: true, water: [water], rain: [] })
-    .mockResolvedValueOnce({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, water: [water], rain: [rain] });
+    .mockResolvedValue({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, relayFromCache: true, water: [water], rain: [] });
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ThaiWater unavailable"); }));
   try {
     const partial = await fetchFloodObservations();
     expect(partial.water.meta).toMatchObject({ fetchedAt, fallbackTier: "cache" });
     expect(partial.water.features[0].observedAt).toBe(observation);
     expect(partial.rain.meta.fallbackTier).toBe("unavailable");
+    vi.mocked(fetchRelay).mockResolvedValue({ generated_at: fetchedAt, water: [water], rain: [rain] });
     const recovered = await fetchFloodObservations();
     expect(recovered.rain.meta.fallbackTier).toBe("live");
     expect(recovered.rain.features[0].observedAt).toBe(observation);
@@ -82,7 +91,7 @@ it("keeps relayed river evidence during rain failure and returns to the relay af
 });
 
 it("reports both sources unavailable when the relay and both direct requests fail", async () => {
-  vi.mocked(fetchRelay).mockRejectedValueOnce(new Error("relay offline"));
+  vi.mocked(fetchRelay).mockRejectedValue(new Error("relay offline"));
   vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("ThaiWater offline"); }));
   try {
     const feeds = await fetchFloodObservations();
@@ -94,9 +103,8 @@ it("reports both sources unavailable when the relay and both direct requests fai
 it("moves retained rain through observation expiry and live recovery without borrowing the river clock", async () => {
   const old = new Date(now - 119 * 60_000).toISOString();
   vi.mocked(fetchRelay)
-    .mockResolvedValueOnce({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, relayFromCache: true,
-      water: [water], rain: [{ ...rain, obs_time: old, age_min: 119 }] })
-    .mockResolvedValueOnce({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, water: [water], rain: [rain] });
+    .mockResolvedValue({ generated_at: fetchedAt, relayFetchedAt: fetchedAt, relayFromCache: true,
+      water: [water], rain: [{ ...rain, obs_time: old, age_min: 119 }] });
 
   const retained = await fetchFloodObservations();
   const riverCoverage = floodSourceCoverage(retained.water.features, hasRiverReading, retained.water.meta.fallbackTier);
@@ -108,8 +116,44 @@ it("moves retained rain through observation expiry and live recovery without bor
   expect(floodSourceStatus(riverCoverage, afterExpiry)).toMatchObject({ state: "retained", usable: 1 });
 
   vi.setSystemTime(afterExpiry);
+  vi.mocked(fetchRelay).mockResolvedValue({ generated_at: new Date(afterExpiry).toISOString(), water: [water], rain: [rain] });
+  const refreshed = vi.mocked(fetchRelay).mock.calls.length;
+  await fetchFloodObservations(); // Serve the retained snapshot while a refresh starts.
+  await vi.waitFor(() => expect(vi.mocked(fetchRelay).mock.calls.length).toBeGreaterThan(refreshed));
+  await new Promise<void>(resolve => setImmediate(resolve));
   const recovered = await fetchFloodObservations();
   const recoveredCoverage = floodSourceCoverage(recovered.rain.features, hasRainReading, recovered.rain.meta.fallbackTier);
   expect(recoveredCoverage.observations).toEqual([observation]);
   expect(floodSourceStatus(recoveredCoverage, afterExpiry)).toMatchObject({ state: "current", usable: 1 });
+});
+
+it("shares the PTTEP3 observation between the map and briefs during conflicting reports", async () => {
+  vi.mocked(fetchRelay).mockResolvedValue({ generated_at: fetchedAt, water: [{
+    ...water, key: "1373691", meta: { oldcode: "PTTEP3", min_bank: 0.73 }, wl_msl: 0.20,
+    indicator: { rise_m_h: 0.08 },
+  }], rain: [rain] });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json({ data: url.includes("/waterlevel?") ? [{
+    id: 1357349203, waterlevel_msl: 0.20, waterlevel_msl_previous: 0.20,
+    waterlevel_datetime: observation, diff_wl_bank: 0.53, diff_wl_bank_text: "ต่ำกว่าตลิ่ง", situation_level: 4,
+    station: { tele_station_lat: 8.43, tele_station_long: 99.96, tele_station_oldcode: "PTTEP3", min_bank: 0.73 },
+  }] : [] })));
+  const [map, briefing] = await Promise.all([fetchWaterGauges(), fetchFloodObservations()]);
+  expect(map).toEqual(briefing.water);
+  expect(map.features[0]).toMatchObject({ stationCode: "PTTEP3", diffFromBank: -0.53,
+    observedAt: observation, trend: "unknown", reportedTrend: { value: 0, unit: "m" } });
+  expect(riverPart(briefing.water.features, now).headlineEn).toContain("Trend unconfirmed");
+});
+
+it("confirms a trend using only timestamped measurements from the same station and source", async () => {
+  const { mapRelayWater } = await import("./floodDashRelay.js");
+  const { observeGaugeTrend } = await import("../lib/gaugeHistory.js");
+  const first = mapRelayWater([water]).gauges[0];
+  observeGaugeTrend(first, "flooddash", now);
+  expect(first.trend).toBe("unknown");
+  const later = { ...first, levelMsl: 1.08, observedAt: new Date(now).toISOString() };
+  const otherSource = { ...later };
+  observeGaugeTrend(otherSource, "thaiwater", now);
+  expect(otherSource.trend).toBe("unknown");
+  observeGaugeTrend(later, "flooddash", now);
+  expect(later).toMatchObject({ trend: "rising", trendComparedAt: observation, levelPrev: 1 });
 });

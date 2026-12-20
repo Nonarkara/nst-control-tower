@@ -1699,9 +1699,9 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   const evacCoverage = useMemo(
     () => ({
       // null until the feed has answered — 0 must mean "offline", never "not loaded yet".
-      rivers: waterGauges.fallbackTier === "loading" ? null : waterGauges.data.length,
-      rain: waterRain.fallbackTier === "loading" ? null : waterRain.data.length,
-      warnings: ewsStations.fallbackTier === "loading" ? null : ewsCurrent.length,
+      rivers: waterGauges.fallbackTier === "loading" ? null : waterGauges.data.filter(hasRiverReading).length,
+      rain: waterRain.fallbackTier === "loading" ? null : waterRain.data.filter(hasRainReading).length,
+      warnings: ewsStations.fallbackTier === "loading" ? null : ewsCurrent.filter(hasDwrClassification).length,
     }),
     [waterGauges.fallbackTier, waterGauges.data, waterRain.fallbackTier, waterRain.data, ewsStations.fallbackTier, ewsCurrent],
   );

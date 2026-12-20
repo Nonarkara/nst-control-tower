@@ -5,7 +5,8 @@ export function assessFloodFeed<T extends { observedAt: string }>(feed: Normaliz
   const available = current.length > 0 && Number.isFinite(age) && age >= -5 && age <= 5 && feed.meta.ageMinutes <= 5 && (feed.meta.fallbackTier === "live" || feed.meta.fallbackTier === "cache");
   const ages = current.map(row => Math.max(0, (now - Date.parse(row.observedAt)) / 60_000));
   return { available, source: feed.meta.source, tier: feed.meta.fallbackTier,
-    returned: feed.features.length, usableRecent: current.length,
+    returned: feed.features.length, excluded: feed.meta.excludedStationCount ?? 0, usableRecent: current.length,
+    coverageIncomplete: current.length < feed.features.length || (feed.meta.excludedStationCount ?? 0) > 0,
     oldestObservationMinutes: ages.length ? Math.max(...ages) : null,
     sourceAgeMinutes: Math.max(age, feed.meta.ageMinutes), note: feed.meta.note ?? null };
 }

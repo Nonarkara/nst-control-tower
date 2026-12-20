@@ -12,7 +12,7 @@
 import { hasRainReading, hasRiverReading, isCurrentObservation, type NormalizedFeed, type RainfallStation, type WaterGauge } from "@nst/shared";
 import { cacheAgeMinutes, cachedWithStale as cached } from "../lib/cache.js";
 import { ageOperationalFeed } from "../lib/operationalFeed.js";
-import { recordGaugeSample } from "../lib/gaugeHistory.js";
+import { observeGaugeTrend, recordGaugeSample } from "../lib/gaugeHistory.js";
 import { fetchJsonOrThrow } from "./common.js";
 import { RELAY_SOURCE_NOTE, SILENT_AFTER_H, bangkokIso, fetchRelay, fetchRelayDirect, relaySnapshotMeta, mapRelayRain, mapRelayWater } from "./floodDashRelay.js";
 
@@ -154,14 +154,6 @@ function situation(raw: number | null | undefined): WaterGauge["situationLevel"]
   return s >= 1 && s <= 5 ? (s as 1 | 2 | 3 | 4 | 5) : null;
 }
 
-function trend(curr: number | null, prev: number | null): WaterGauge["trend"] {
-  if (curr == null || prev == null) return "stable";
-  const delta = curr - prev;
-  if (delta > 0.01) return "rising";
-  if (delta < -0.01) return "falling";
-  return "stable";
-}
-
 // ---- direct ThaiWater circuit breaker ----
 // ThaiWater answers in ~0.3 s when reachable and not at all from Cloudflare's
 // egress on bad days. Waiting 8 s for it before trying the relay put every cold
@@ -178,7 +170,7 @@ export function __resetDirectBreaker(): void { directDownUntil = 0; }
 
 // ---- fetchWaterGauges ----
 
-type WaterSourceMode = "display" | "probe" | "direct-only";
+type WaterSourceMode = "display" | "probe";
 
 const computeWaterGauges = async (mode: WaterSourceMode = "display"): Promise<NormalizedFeed<WaterGauge>> => {
     const fetchedAt = new Date().toISOString();
@@ -187,8 +179,8 @@ const computeWaterGauges = async (mode: WaterSourceMode = "display"): Promise<No
     // (no stale cache), cachedWithStale re-throws, so catch here to return a calm
     // unavailable feed instead of a 500 through safeFeed.
     let resp: TWResponse<TWWaterLevelEntry[]> | null = null;
-    const fallback = () => mode === "direct-only" ? relayDown<WaterGauge>("River gauges", "thaiwater-waterlevel", true) : gaugesViaRelay(mode === "probe");
-    if (mode !== "direct-only" && !directThaiWaterAllowed()) return fallback();
+    const fallback = () => gaugesViaRelay(mode === "probe");
+    if (!directThaiWaterAllowed()) return fallback();
     try {
       resp = await fetchJsonOrThrow<TWResponse<TWWaterLevelEntry[]>>(
         `${BASE}/waterlevel?province_code=${PROVINCE}`, undefined, DIRECT_TIMEOUT_MS
@@ -200,7 +192,7 @@ const computeWaterGauges = async (mode: WaterSourceMode = "display"): Promise<No
     }
     const raw: TWWaterLevelEntry[] = Array.isArray(resp?.data) ? resp.data.filter(row => row && typeof row === "object") : [];
 
-    const placed: WaterGauge[] = raw.map((entry) => {
+    const placed: WaterGauge[] = raw.map<WaterGauge>((entry) => {
       const s = entry.station;
       const levelNow = num(entry.waterlevel_msl);
       const levelOld = num(entry.waterlevel_msl_previous);
@@ -210,12 +202,15 @@ const computeWaterGauges = async (mode: WaterSourceMode = "display"): Promise<No
         lat: s?.tele_station_lat ?? 0,
         lng: s?.tele_station_long ?? 0,
         levelMsl: levelNow,
-        levelPrev: levelOld,
+        levelPrev: null,
         warningMsl: num(s?.warning_level_m),
         criticalMsl: num(s?.critical_level_msl),
         diffFromBank: signedDiffFromBank(entry.diff_wl_bank, entry.diff_wl_bank_text),
         situationLevel: situation(entry.situation_level),
-        trend: trend(levelNow, levelOld),
+        trend: "unknown",
+        trendComparedAt: null,
+        reportedTrend: levelNow != null && levelOld != null
+          ? { value: Math.round((levelNow - levelOld) * 1000) / 1000, unit: "m" } : null,
         riverName: entry.river_name ?? "",
         amphoe: amphoeName(entry.geocode?.amphoe_name),
         observedAt: bangkokIso(entry.waterlevel_datetime ?? null) ?? "",
@@ -234,6 +229,7 @@ const computeWaterGauges = async (mode: WaterSourceMode = "display"): Promise<No
     // Feed the rise-rate ring (keyed by station code when present — stable
     // across feed reloads, unlike the reading id).
     for (const g of features) {
+      observeGaugeTrend(g, "thaiwater");
       recordGaugeSample(g.stationCode ?? g.id, g.observedAt, g.levelMsl);
     }
 
@@ -292,7 +288,9 @@ export async function fetchWaterGauges(): Promise<NormalizedFeed<WaterGauge>> {
     // snapshot for a whole day and never notice the relay coming back. Ten
     // minutes is how often this feed would have refreshed anyway.
     const feed = await cached("thaiwater-gauges", TTL_GAUGES, computeWaterGauges, STALE_SERVE_S, true);
-    return trueAge(feed);
+    const aged = trueAge(feed);
+    return { ...aged, features: aged.features.map(g => g.trendComparedAt || g.trend === "unknown"
+      ? g : { ...g, trend: "unknown", levelPrev: null }) };
   } catch {
     return relayDown<WaterGauge>("River gauges", "thaiwater-waterlevel");
   }
@@ -326,8 +324,8 @@ const computeRainfall = async (mode: WaterSourceMode = "display"): Promise<Norma
     // (no stale cache), cachedWithStale re-throws, so catch here to return a calm
     // unavailable feed instead of a 500 through safeFeed.
     let resp: TWResponse<TWRainEntry[]> | null = null;
-    const fallback = () => mode === "direct-only" ? relayDown<RainfallStation>("Rain gauges", "thaiwater-rain", true) : rainViaRelay(mode === "probe");
-    if (mode !== "direct-only" && !directThaiWaterAllowed()) return fallback();
+    const fallback = () => rainViaRelay(mode === "probe");
+    if (!directThaiWaterAllowed()) return fallback();
     try {
       resp = await fetchJsonOrThrow<TWResponse<TWRainEntry[]>>(
         `${BASE}/rain_24h?province_code=${PROVINCE}`, undefined, DIRECT_TIMEOUT_MS
@@ -412,12 +410,7 @@ export function dropSilent<T extends { observedAt: string }>(rows: T[], nowMs: n
  * Cold start with no snapshot to fall back on. Name the failure precisely —
  * never an empty list that reads as "nothing is happening".
  */
-export const fetchDirectWaterGauges = () => computeWaterGauges("direct-only")
-  .catch(() => relayDown<WaterGauge>("River gauges", "thaiwater-waterlevel", true));
-export const fetchDirectRainfall = () => computeRainfall("direct-only")
-  .catch(() => relayDown<RainfallStation>("Rain gauges", "thaiwater-rain", true));
-
-function relayDown<T>(kind: string, source: string, directOnly = false): NormalizedFeed<T> {
+function relayDown<T>(kind: string, source: string): NormalizedFeed<T> {
   return {
     features: [],
     meta: {
@@ -425,17 +418,26 @@ function relayDown<T>(kind: string, source: string, directOnly = false): Normali
       fetchedAt: new Date().toISOString(),
       ageMinutes: 0,
       fallbackTier: "unavailable",
-      note: directOnly ? "No usable current observations from direct ThaiWater." : `${kind} unavailable: HII ThaiWater is unreachable from Cloudflare and the FloodDash relay also failed. Retries automatically.`,
+      note: `${kind} unavailable: No current observations from ThaiWater or its FloodDash relay. Retries automatically.`,
     },
   };
 }
 
+let relayPending: ReturnType<typeof fetchRelay> | undefined;
+function getDisplayRelay() {
+  relayPending ??= fetchRelay().finally(() => { relayPending = undefined; });
+  return relayPending;
+}
+
 async function gaugesViaRelay(direct = false): Promise<NormalizedFeed<WaterGauge>> {
   try {
-    const relay = direct ? await fetchRelayDirect() : await fetchRelay();
+    const relay = direct ? await fetchRelayDirect() : await getDisplayRelay();
     const { gauges, silent } = mapRelayWater(relay.water);
     if (!gauges.some(row => isCurrentObservation(row.observedAt) && hasRiverReading(row))) throw new Error("No reporting river stations in relay snapshot");
-    for (const g of gauges) recordGaugeSample(g.stationCode ?? g.id, g.observedAt, g.levelMsl);
+    for (const g of gauges) {
+      observeGaugeTrend(g, "flooddash");
+      recordGaugeSample(g.stationCode ?? g.id, g.observedAt, g.levelMsl);
+    }
     gauges.sort((a, b) => (b.situationLevel ?? 0) - (a.situationLevel ?? 0) || a.name.localeCompare(b.name));
     return {
       features: gauges,
@@ -455,7 +457,7 @@ async function gaugesViaRelay(direct = false): Promise<NormalizedFeed<WaterGauge
 
 async function rainViaRelay(direct = false): Promise<NormalizedFeed<RainfallStation>> {
   try {
-    const relay = direct ? await fetchRelayDirect() : await fetchRelay();
+    const relay = direct ? await fetchRelayDirect() : await getDisplayRelay();
     const { stations, silent } = mapRelayRain(relay.rain);
     if (!stations.some(row => isCurrentObservation(row.observedAt) && hasRainReading(row))) throw new Error("No reporting rain stations in relay snapshot");
     stations.sort((a, b) => (b.rain24h ?? 0) - (a.rain24h ?? 0));

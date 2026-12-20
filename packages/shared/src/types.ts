@@ -335,7 +335,11 @@ export interface WaterGauge {
    * river as calm. A missing official reading is not a reading.
    */
   situationLevel: 1 | 2 | 3 | 4 | 5 | null;
-  trend: "rising" | "falling" | "stable";
+  trend: "rising" | "falling" | "stable" | "unknown";
+  /** Start of a comparison between two observations from the same source. */
+  trendComparedAt?: string | null;
+  /** Original source value, with its native unit. The comparison window may be unknown. */
+  reportedTrend?: { value: number; unit: "m" | "m/h" } | null;
   riverName: string;
   amphoe: string;
   observedAt: string;

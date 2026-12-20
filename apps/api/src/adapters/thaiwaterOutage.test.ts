@@ -159,7 +159,7 @@ describe("the relay goes down", () => {
 
     expect(feed.features).toHaveLength(0);
     expect(feed.meta.fallbackTier).toBe("unavailable");
-    expect(feed.meta.note).toMatch(/relay also failed/);
+    expect(feed.meta.note).toMatch(/No current observations from ThaiWater or its FloodDash relay/);
     // It must not claim to be live, and must not claim the rivers are quiet.
     expect(feed.meta.source).toBe("thaiwater-waterlevel");
   });

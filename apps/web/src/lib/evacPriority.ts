@@ -122,7 +122,9 @@ function estimate(v: EvacVillage, d: EvacDistrict | undefined): EvacRow["est"] {
 }
 
 function gaugeSignal(g: WaterGauge, d: number, etaH: number | null): EvacSignal | null {
-  const where = `${g.name} gauge ${km(d)} away`;
+  const station = g.stationCode ?? g.name;
+  const clock = new Date(g.observedAt).toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" });
+  const where = `${station} gauge ${km(d)} away, measured ${clock} ICT`;
   if (etaH != null && etaH > 0 && etaH <= 6) return { severity: 3, text: `${where} may overtop in about ${etaH < 1 ? `${Math.round(etaH * 60)} min` : `${etaH.toFixed(1)} h`}` };
   const v = judgeGauge(g);
   if (v?.level === "critical") return { severity: 3, text: `${where}: ${v.reason}` };

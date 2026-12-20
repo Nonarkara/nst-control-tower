@@ -1,8 +1,7 @@
-import { hasRainReading, hasRiverReading, isCurrentObservation, type FloodOperations, type NormalizedFeed, type RainWindPoint } from "@nst/shared";
-import { cachedWithStale } from "../lib/cache.js";
+import { type FloodOperations, type NormalizedFeed, type RainWindPoint, type RainfallStation, type WaterGauge } from "@nst/shared";
+import { cachedWithStale, finishBackgroundWork } from "../lib/cache.js";
 import { fetchJsonOrThrow } from "./common.js";
-import { fetchRelay, relaySnapshotMeta, mapRelayWater, mapRelayRain } from "./floodDashRelay.js";
-import { fetchDirectRainfall, fetchDirectWaterGauges } from "./thaiwater.js";
+import { fetchRainfall, fetchWaterGauges } from "./thaiwater.js";
 import { fetchNstCctv } from "./cctvNst.js";
 import { fetchFloodContext } from "./floodContext.js";
 
@@ -62,68 +61,61 @@ async function fetchTide(): Promise<FloodOperations["tide"]> {
   }, 1800, true);
 }
 
-/** Critical observations are shared independently of optional context/cameras. */
-export async function fetchFloodObservations() {
-  // Leave time for the three-second direct HII contingency within the briefing budget.
-  const relay = await fetchRelay(15_000).catch((error: unknown) => {
-    console.warn("Flood briefing relay unavailable", String(error));
-    return null;
-  });
-  if (!relay) {
-    const [water, rain] = await Promise.all([fetchDirectWaterGauges(), fetchDirectRainfall()]);
-    return { water, rain };
+async function readObservation<T>(work: Promise<NormalizedFeed<T>>, source: string): Promise<NormalizedFeed<T>> {
+  try {
+    return await withinOperationsDeadline(work, 20_000);
+  } catch {
+    // A cold relay can complete after the page budget. Let it warm the shared cache.
+    await finishBackgroundWork(work.catch(() => {}), false);
+    return { features: [], meta: { source, fetchedAt: new Date().toISOString(), ageMinutes: 0,
+      fallbackTier: "unavailable", note: "Observation feed exceeded its deadline or failed. Retries automatically." } };
   }
-  const { gauges } = mapRelayWater(relay.water);
-  const { stations } = mapRelayRain(relay.rain);
-  const excludedWater = relay.water.length - gauges.length;
-  const excludedRain = relay.rain.length - stations.length;
-  const meta = { source: "HII via FloodDash", ...relaySnapshotMeta(relay), note: "Observation times are retained per station; FloodDash relays HII readings" };
-  const relayFeeds = {
-    water: { features: gauges, meta: { ...meta, excludedStationCount: excludedWater, note: excludedWater ? `${meta.note} · ${excludedWater} station(s) excluded; conditions unconfirmed` : meta.note, fallbackTier: gauges.length ? meta.fallbackTier : "unavailable" as const } },
-    rain: { features: stations, meta: { ...meta, excludedStationCount: excludedRain, note: excludedRain ? `${meta.note} · ${excludedRain} station(s) excluded; conditions unconfirmed` : meta.note, fallbackTier: stations.length ? meta.fallbackTier : "unavailable" as const } },
-  };
-  const now = Date.now();
+}
+
+/** Share the map's adapters and cache. Bound each feed so a slow sibling
+ * cannot discard completed observations from the briefing. */
+export async function fetchFloodObservations() {
   const [water, rain] = await Promise.all([
-    gauges.some(row => isCurrentObservation(row.observedAt, now) && hasRiverReading(row))
-      ? relayFeeds.water : fetchDirectWaterGauges(),
-    stations.some(row => isCurrentObservation(row.observedAt, now) && hasRainReading(row))
-      ? relayFeeds.rain : fetchDirectRainfall(),
+    readObservation<WaterGauge>(fetchWaterGauges(), "thaiwater-waterlevel"),
+    readObservation<RainfallStation>(fetchRainfall(), "thaiwater-rain"),
   ]);
-  return {
-    water: water.meta.fallbackTier === "unavailable" && gauges.length
-      ? { ...relayFeeds.water, meta: { ...relayFeeds.water.meta, fallbackTier: "cache" as const } } : water,
-    rain: rain.meta.fallbackTier === "unavailable" && stations.length
-      ? { ...relayFeeds.rain, meta: { ...relayFeeds.rain.meta, fallbackTier: "cache" as const } } : rain,
-  };
+  return { water, rain };
 }
 
 export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperations>> {
-  return cachedWithStale("flood-operations", 60, async () => {
-    // One existing province relay supplies both observations. HII's direct
-    // endpoint is blocked from Worker egress; avoid two failed direct requests
-    // followed by duplicate relay reads. Keep initial fan-out within Workers'
-    // six outgoing connections (relay + forecast + tide + three context reads).
-    const observedWork = withinOperationsDeadline(fetchFloodObservations(), 22_000);
+  const observationsWork = fetchFloodObservations();
+  const contextWork = cachedWithStale("flood-operations-context", 60, async () => {
     const weatherWork = withinOperationsDeadline(fetchFloodWeather());
     const tideWork = withinOperationsDeadline(fetchTide());
-    const cameraWork = withinOperationsDeadline(Promise.allSettled([observedWork, weatherWork, tideWork]).then(() => fetchNstCctv()));
-    const [observations, weather, tide, context, cameras] = await Promise.allSettled([
-      observedWork, weatherWork, tideWork, withinOperationsDeadline(fetchFloodContext()), cameraWork,
+    const cameraWork = withinOperationsDeadline(Promise.allSettled([observationsWork, weatherWork, tideWork]).then(() => fetchNstCctv()));
+    // Context fans out to three providers. Start it after the critical
+    // observations so this optional work cannot compete for their connections.
+    const relayContextWork = withinOperationsDeadline(observationsWork.then(() => fetchFloodContext()));
+    const [weather, tide, context, cameras] = await Promise.allSettled([
+      weatherWork, tideWork, relayContextWork, cameraWork,
     ]);
-    const unavailable = (source: string) => ({ source, fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "unavailable" as const });
     const gaps: string[] = [];
     const result = <T>(r: PromiseSettledResult<T>, name: string): T | null => { if (r.status === "fulfilled") return r.value; gaps.push(name); return null; };
-    const observed = result(observations, "HII observations unavailable or exceeded their deadline");
-    const w = observed?.water; const r = observed?.rain;
     const f = result(weather, "Hourly rain/wind model unavailable"); const t = result(tide, "Coastal model unavailable");
     const c = result(context, "FloodDash context unavailable"); const cams = result(cameras, "Municipal camera inventory unavailable")?.features.filter(c => c.category === "water") ?? [];
-    if (!w?.features.length) gaps.push("No usable river-gauge observations");
-    if (!r?.features.length) gaps.push("No usable rain-gauge observations");
-    if (w?.meta.fallbackTier === "cache" || r?.meta.fallbackTier === "cache") gaps.push("HII observations from last-good cache; source refresh pending or unavailable — verify station timestamps");
-    if (w?.meta.excludedStationCount) gaps.push(`${w.meta.excludedStationCount} river station(s) excluded; conditions unconfirmed`);
-    if (r?.meta.excludedStationCount) gaps.push(`${r.meta.excludedStationCount} rain station(s) excluded; conditions unconfirmed`);
-    const now = new Date().toISOString();
-    const feature: FloodOperations = { generatedAt: now, gauges: w?.features ?? [], rain: r?.features ?? [], waterMeta: w?.meta ?? unavailable("thaiwater"), rainMeta: r?.meta ?? unavailable("thaiwater"), weather: f?.points ?? [], weatherFetchedAt: f?.fetchedAt ?? null, tide: t, context: c ?? { fetchedAt: now, wetness: null, rainTrend: null, tmd: null, errors: ["FloodDash context unavailable"] }, cameraCounts: { total: cams.length, online: cams.filter(c => c.status === "online").length, unknown: cams.filter(c => c.status !== "online" && c.status !== "offline").length }, gaps: [...gaps, ...(c?.errors ?? [])] };
-    return { features: [feature], meta: { source: "HII and FloodDash observations; TMD via FloodDash; Open-Meteo models", fetchedAt: now, ageMinutes: 0, fallbackTier: "scenario", note: "Operational synthesis, not an official warning or calibrated inundation prediction" } };
+    return {
+      weather: f?.points ?? [], weatherFetchedAt: f?.fetchedAt ?? null, tide: t,
+      context: c ?? { fetchedAt: new Date().toISOString(), wetness: null, rainTrend: null, tmd: null, errors: ["FloodDash context unavailable"] },
+      cameraCounts: { total: cams.length, online: cams.filter(c => c.status === "online").length, unknown: cams.filter(c => c.status !== "online" && c.status !== "offline").length },
+      gaps: [...gaps, ...(c?.errors ?? [])],
+    };
   }, 600, true);
+  const [{water: w, rain: r}, context] = await Promise.all([observationsWork, contextWork]);
+  const gaps = [...context.gaps];
+  if (!w.features.length) gaps.push("No usable river-gauge observations");
+  if (!r.features.length) gaps.push("No usable rain-gauge observations");
+  if (w.meta.fallbackTier === "cache" || r.meta.fallbackTier === "cache") gaps.push("HII observations from last-good cache; source refresh pending or unavailable — verify station timestamps");
+  if (w.meta.excludedStationCount) gaps.push(`${w.meta.excludedStationCount} river station(s) excluded; conditions unconfirmed`);
+  if (r.meta.excludedStationCount) gaps.push(`${r.meta.excludedStationCount} rain station(s) excluded; conditions unconfirmed`);
+  const now = new Date().toISOString();
+  const feature: FloodOperations = {
+    ...context, generatedAt: now, gauges: w.features, rain: r.features, waterMeta: w.meta, rainMeta: r.meta, gaps,
+  };
+  return { features: [feature], meta: { source: "HII via ThaiWater or FloodDash; TMD via FloodDash; Open-Meteo models",
+    fetchedAt: now, ageMinutes: 0, fallbackTier: "scenario", note: "Operational synthesis, not an official warning or calibrated inundation prediction" } };
 }

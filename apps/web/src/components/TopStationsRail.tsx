@@ -144,7 +144,7 @@ function StationCard({
   const cur = gauge?.levelMsl ?? null;
   const bankMsl = gauge?.bankMsl ?? null;
   const fullness = gauge?.fullnessPct ?? null;
-  const trend: WaterGauge["trend"] = gauge?.trend ?? "stable";
+  const trend: WaterGauge["trend"] = gauge?.trend ?? "unknown";
   const colour = WATCH_VAR[row.level];
 
   // Compute the bank gauge bar's left/right anchors. We need a visible
@@ -177,7 +177,7 @@ function StationCard({
       <div className="tsr__reading">
         <span className="tsr__level num">{cur != null ? `${cur.toFixed(2)} m` : "—"}</span>
         <span className="tsr__msl">MSL</span>
-        <span className="tsr__delta num" aria-label="24-hour delta">
+        <span className="tsr__delta num" aria-label={gauge?.trendComparedAt ? "Change since the comparison reading" : "Trend unconfirmed"}>
           <span aria-hidden="true">{trendGlyph(trend)}</span>
           {deltaLabel(prev, cur)}
         </span>

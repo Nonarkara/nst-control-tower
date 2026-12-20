@@ -31,8 +31,8 @@ function station(over: Partial<RainfallStation> & { id: string }): RainfallStati
 }
 
 describe("the briefing shows every station, and says how old each one is", () => {
-  it("a near-bank station that is 95 minutes old is still shown and still raises the warning", () => {
-    const gauges = [gauge({ id: "old-near", diffFromBank: -0.2, observedAt: minutesAgo(95) })];
+  it("a near-bank station that is 125 minutes old is still shown and still raises the warning", () => {
+    const gauges = [gauge({ id: "old-near", diffFromBank: -0.2, observedAt: minutesAgo(125) })];
     const out = selectForBriefing(gauges, [], NOW);
     expect(out.gauges.map(g => g.id)).toEqual(["old-near"]);
     expect(out.near.map(g => g.id)).toEqual(["old-near"]);
@@ -43,7 +43,7 @@ describe("the briefing shows every station, and says how old each one is", () =>
   it("the fresh count is still reported — nothing is dressed up as current", () => {
     const gauges = [
       gauge({ id: "fresh", observedAt: minutesAgo(5) }),
-      gauge({ id: "stale", observedAt: minutesAgo(120) }),
+      gauge({ id: "stale", observedAt: minutesAgo(121) }),
     ];
     const out = selectForBriefing(gauges, [], NOW);
     expect(out.freshWater.map(g => g.id)).toEqual(["fresh"]);
@@ -61,7 +61,7 @@ describe("the briefing shows every station, and says how old each one is", () =>
   });
 
   it("rain stations are kept too — old rain still says whether it is still raining", () => {
-    const rain = [station({ id: "r1", observedAt: minutesAgo(100), rain24h: 55 })];
+    const rain = [station({ id: "r1", observedAt: minutesAgo(125), rain24h: 55 })];
     const out = selectForBriefing([], rain, NOW);
     expect(out.rain.map(r => r.id)).toEqual(["r1"]);
     expect(out.freshRain).toHaveLength(0);
