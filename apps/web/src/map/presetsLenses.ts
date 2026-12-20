@@ -418,7 +418,7 @@ const SATELLITE_DELAY_DAYS: Partial<Record<LayerId, number>> = {
   "satellite-no2":                1,    // OMI NO2 ~24 h
   "satellite-flood":              3,    // MODIS 3-day combined flood
   "satellite-esri":               0,    // Esri mosaic — not date-specific
-  "satellite-terrain":            0,    // OpenTopoMap — vector, static
+  "satellite-terrain":            0,    // Local Copernicus terrain tiles
 };
 
 export function satelliteFreshness(id: LayerId): { label: string; date: string } | null {

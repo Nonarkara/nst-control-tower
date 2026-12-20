@@ -2205,7 +2205,7 @@ const WATERWAY_COLOR: Record<string, [number, number, number, number]> = {
   ditch:  withAlpha(shade(CAT.green, 0.3), 150),
 };
 
-export function waterwaysLayer(collection: FeatureCollection<LineString, Record<string, unknown>>) {
+export function waterwaysLayer(collection: FeatureCollection<LineString, Record<string, unknown>>, terrain = false) {
   return new GeoJsonLayer({
     id: "waterways",
     data: collection,
@@ -2218,6 +2218,7 @@ export function waterwaysLayer(collection: FeatureCollection<LineString, Record<
     },
     getLineWidth: (f) => {
       const t = String(f.properties?.waterway ?? "stream").toLowerCase();
+      if (terrain) return t === "river" ? 1.7 : t === "canal" ? 1.25 : .8;
       const base = t === "river" ? 4 : t === "canal" ? 2.5 : 1;
       // Scale by flowClass (if the upstream digest tagged it) so the base line
       // itself reads as flow magnitude: slow → thin, fast → thick. 5-year-old
@@ -2228,7 +2229,8 @@ export function waterwaysLayer(collection: FeatureCollection<LineString, Record<
       return base;
     },
     lineWidthUnits: "pixels",
-    lineWidthMinPixels: 1,
+    lineWidthMinPixels: terrain ? .8 : 1,
+    updateTriggers: { getLineWidth: terrain },
   });
 }
 
@@ -5019,7 +5021,7 @@ export { cityPoisLayer, type CityPoisProps } from "../lib/cityPois";
  * someone to move them (estimated bedridden + homebound). A white ring marks
  * villages whose residents must leave when it floods.
  */
-export function evacVillagesLayer(rows: import("../lib/evacPriority").EvacRow[]) {
+export function evacVillagesLayer(rows: import("../lib/evacPriority").EvacRow[], radiusScale = 1) {
   const listed = rows.filter((r) => r.tier !== "calm");
   const level = (t: string) => (t === "move-now" ? "critical" : t === "get-ready" ? "warning" : "watch") as "critical" | "warning" | "watch";
   return new ScatterplotLayer<import("../lib/evacPriority").EvacRow>({
@@ -5027,6 +5029,7 @@ export function evacVillagesLayer(rows: import("../lib/evacPriority").EvacRow[])
     data: listed,
     getPosition: (r) => [r.village.lng, r.village.lat],
     getRadius: (r) => 6 + Math.min(10, Math.sqrt(r.needHelp ?? 4) * 1.6),
+    radiusScale,
     radiusUnits: "pixels",
     getFillColor: (r) => statusRgba(level(r.tier), r.tier === "watch" ? 170 : 235),
     stroked: true,

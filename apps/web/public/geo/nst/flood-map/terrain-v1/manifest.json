@@ -32,6 +32,6 @@
     "minimumZoom": 9,
     "maximumZoom": 12,
     "contours": "25 m, 100 m index",
-    "raster": "XYZ PNG hillshade"
+    "raster": "XYZ PNG elevation tint and hillshade with feathered pilot edges"
   }
 }

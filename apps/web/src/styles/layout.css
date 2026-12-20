@@ -5275,3 +5275,54 @@ input:focus-visible,
   transform-origin: left center;
   pointer-events: none;
 }
+
+/* Use the existing map and Layers rail for the terrain switch and source details. */
+.basemap-select {
+  pointer-events: auto;
+  min-height: 44px;
+  max-width: 100%;
+  padding-inline: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.terrain-tools { padding: 0 var(--s-3) var(--s-2); }
+.terrain-tools__actions { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.terrain-tools .btn, .terrain-source summary { min-height: 44px; }
+.terrain-source { font-size: var(--text-xs); color: var(--ink-2); line-height: 1.5; }
+.terrain-source summary { align-content: center; cursor: pointer; color: var(--ink); }
+.terrain-source ul { margin: 0; padding-inline-start: 18px; }
+.terrain-source p { margin: 6px 0; }
+.terrain-credit {
+  position: absolute;
+  inset-inline-start: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: grid;
+  justify-items: center;
+  max-width: min(250px, calc(100% - 194px));
+  text-align: center;
+  font-size: var(--text-xs);
+}
+.terrain-credit button, .terrain-credit span {
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  padding: 4px;
+}
+.terrain-credit button { min-height: 44px; cursor: pointer; font: inherit; }
+
+.terrain-elevation {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  padding: 1px 3px;
+  border: 1px solid var(--line-2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}

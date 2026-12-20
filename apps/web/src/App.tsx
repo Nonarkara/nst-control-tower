@@ -56,7 +56,6 @@ import {
   cctvPulseLayer,
   devicePresenceLayer,
   himawariInfraredLayer,
-  openTopoTerrainLayer,
   terrain3dLayer,
   type TerrainGrid,
   waqiAirFieldLayer,
@@ -152,7 +151,7 @@ import {
 import { useTile3DLayer } from "./map/Tile3DLayer";
 import { useGoogleTileSession } from "./hooks/useGoogleTileSession";
 import { googleTileTemplate } from "./lib/googleTiles";
-import { ALL_LAYERS, LENSES, layerCanEnable, enforceLayerExclusivity, exclusiveGroupOf, type LayerId, type LensId, type MapViewState } from "./map/presets";
+import { ALL_LAYERS, LENSES, SATELLITE_BASE_LAYERS, layerCanEnable, enforceLayerExclusivity, exclusiveGroupOf, type LayerId, type LensId, type MapViewState } from "./map/presets";
 import { CityFlyover } from "./components/CityFlyover";
 import { CITY_FLYOVER } from "./data/cityFlyover";
 import { aerialRoofsLayer } from "./map/aerialRoofsLayer";
@@ -223,6 +222,9 @@ import { WeatherPanel } from "./components/WeatherPanel";
 import { prefersReducedMotion } from "./hooks/usePrefersReducedMotion";
 import { IncidentCard } from "./components/IncidentCard";
 import { BuildingSearch } from "./components/BuildingSearch";
+import { BasemapSelect, TerrainSource, type Basemap } from "./components/BasemapSelect";
+import { contourLayers, contourSource, reliefSource, useContourOverviewLabels } from "./map/terrainReference";
+import { areas, terrainAssets } from "./lib/floodMapEvidence";
 import { MapOverlayControls } from "./components/MapOverlayControls";
 import { WorldStrip } from "./components/WorldStrip";
 import { TrendsPanel, type TrendsSnapshot } from "./components/TrendsPanel";
@@ -302,15 +304,21 @@ const GIBS_LAYERS: Array<{
 // at a nonexistent asset after Vite bundles the main library.
 maplibregl.setWorkerUrl(mapLibreWorkerUrl);
 
-function basemapStyle(theme: "dark" | "light"): maplibregl.StyleSpecification {
+function basemapStyle(theme: "dark" | "light", terrain: boolean): maplibregl.StyleSpecification {
   const baseSlug = theme === "dark" ? "World_Dark_Gray_Base" : "World_Light_Gray_Base";
   const labelsSlug = theme === "dark" ? "World_Dark_Gray_Reference" : "World_Light_Gray_Reference";
   const oceanBg = theme === "dark" ? "#031730" : "#E0F2FE";
   const baseOpacity = theme === "dark" ? 0.78 : 0.92;
   const labelOpacity = theme === "dark" ? 0.85 : 0.90;
+  const origin = window.location.origin;
   return {
     version: 8,
     sources: {
+      ...(terrain ? {
+        relief: reliefSource(origin),
+        contours: contourSource(origin),
+        "terrain-subbasins": { type: "geojson" as const, data: terrainAssets + "/subbasins.geojson" },
+      } : {}),
       "carto-base": {
         type: "raster",
         tiles: [
@@ -336,7 +344,18 @@ function basemapStyle(theme: "dark" | "light"): maplibregl.StyleSpecification {
     layers: [
       { id: "ocean-bg", type: "background", paint: { "background-color": oceanBg } },
       { id: "basemap", type: "raster", source: "carto-base", paint: { "raster-opacity": baseOpacity } },
+      ...(terrain ? ([
+        { id: "terrain-relief", type: "raster", source: "relief", paint: {
+          "raster-opacity": theme === "dark" ? .72 : .93,
+          "raster-brightness-max": theme === "dark" ? .49 : 1,
+        } },
+        { id: "terrain-subbasins", type: "line", source: "terrain-subbasins", minzoom: 9, paint: {
+          "line-color": theme === "dark" ? "#c3acd8" : "#69617a", "line-opacity": .65,
+          "line-dasharray": [4, 3], "line-width": 1.15,
+        } },
+      ] satisfies maplibregl.LayerSpecification[]) : []),
       { id: "labels-top", type: "raster", source: "carto-labels", paint: { "raster-opacity": labelOpacity } },
+      ...(terrain ? contourLayers(theme === "dark") : []),
     ],
   };
 }
@@ -422,7 +441,6 @@ const MemoExecutiveBriefing = memo(ExecutiveBriefing);
 
 export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   const { theme, toggle: toggleTheme } = useTheme();
-  const mapStyle = useMemo(() => basemapStyle(theme), [theme]);
   const { health: systemHealth, error: systemHealthError } = useSystemHealth(60_000);
   // Municipal boundary for Nakhon Si Thammarat, from /geo/nst/boundary.geojson.
   const campus = useGeoJson<CampusZoneCollection>("/geo/nst/boundary.geojson");
@@ -465,6 +483,21 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   type ViewMode = "2D" | "3D";
   const [viewMode, setViewMode] = useState<ViewMode>("2D");
   const is3D = viewMode === "3D";
+  const terrainOn = enabledLayers.has("satellite-terrain");
+  const basemap: Basemap = terrainOn ? "terrain" : enabledLayers.has("satellite-esri") ? "aerial"
+    : SATELLITE_BASE_LAYERS.some(id => (id !== "terrain-3d" || is3D) && enabledLayers.has(id)) ? "other" : "streets";
+  const mapStyle = useMemo(() => basemapStyle(theme, terrainOn), [theme, terrainOn]);
+  const terrainLabels = useContourOverviewLabels(terrainOn);
+  const [terrainUnavailable, setTerrainUnavailable] = useState(false);
+  useEffect(() => { if (!terrainOn) setTerrainUnavailable(false); }, [terrainOn]);
+  const changeBasemap = useCallback((base: Exclude<Basemap, "other">) => {
+    setEnabledLayers(previous => {
+      const next = new Set([...previous].filter(id => !SATELLITE_BASE_LAYERS.includes(id)));
+      if (base === "terrain") next.add("satellite-terrain");
+      if (base === "aerial") next.add("satellite-esri");
+      return next;
+    });
+  }, []);
   const isSubstructure = false;
 
   const [infillStatus, setInfillStatus] = useState<AssetStatus>("loading");
@@ -1270,15 +1303,12 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     setMapViewState({ kind: "lens", lensId: lens });
     if (next) setEnabledLayers(enforceLayerExclusivity(next.layers.filter((layerId) => layerCanEnable(layerId))));
   }, [lens]);
-  const setAerialOnly = useCallback(() => {
-    setViewMode("2D");
-    setMapViewState({ kind: "custom", label: "Clean aerial view" });
-    setEnabledLayers(new Set<LayerId>(["satellite-esri", "municipality-boundary-line"]));
-  }, []);
   const clearOverlays = useCallback(() => {
     setViewMode("2D");
     setMapViewState({ kind: "custom", label: "Overlays hidden" });
-    setEnabledLayers(new Set<LayerId>(["satellite-esri", "municipality-boundary-line"]));
+    setEnabledLayers(previous => new Set<LayerId>([
+      ...[...previous].filter(id => SATELLITE_BASE_LAYERS.includes(id)), "municipality-boundary-line",
+    ]));
   }, []);
 
   // Feeds
@@ -1635,6 +1665,27 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     flyTo(gauge.lng, gauge.lat, 14);
     requestAnimationFrame(() => document.getElementById("city-map")?.focus());
   };
+  const showWatershed = () => {
+    const [sw, ne] = areas["tha-dee"].bounds;
+    const camera = baseMapRef.current?.getMap().cameraForBounds([[...sw], [...ne]], { padding: 34, bearing: 0 });
+    if (!camera?.center || camera.zoom == null) return;
+    const [longitude, latitude] = maplibregl.LngLat.convert(camera.center).toArray();
+    changeBasemap("terrain");
+    setViewMode("2D");
+    setMobilePanel("map");
+    flyCamera({ longitude, latitude, zoom: camera.zoom, bearing: 0, pitch: 0 });
+    requestAnimationFrame(() => document.getElementById("city-map")?.focus());
+  };
+  const openTerrainSources = () => {
+    if (isMobile) setMobilePanel("layers");
+    else { setCctvCommandOpen(false); setMapToolsOpen(true); }
+    requestAnimationFrame(() => {
+      const details = document.querySelector<HTMLDetailsElement>("#map-tools-panel .terrain-source");
+      if (!details) return;
+      details.open = true;
+      details.querySelector("summary")?.focus();
+    });
+  };
   const openGaugeBrief = () => {
     setMobilePanel("brief");
     requestAnimationFrame(() => document.getElementById("gauge-brief")?.focus());
@@ -1960,12 +2011,11 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     // ride deck.gl's TileLayer + BitmapLayer: MapLibre raster <Source> overlays
     // don't paint in this <DeckGL><Map> setup (verified: 0 tile requests), so
     // the proven deck.gl pattern (terrain/himawari) is used for every raster.
-    if (enabledLayers.has("satellite-terrain")) out.push(openTopoTerrainLayer(0.6) as Layer);
     // 3D topographic relief (Khao Luang) — extruded elevation grid, at TRUE
     // scale so the ground the city stands on is the same ground the buildings
     // are extruded from. See the note block on terrain3dLayer: at 6× the 5 m
     // coastal plain lifted to 30 m and swallowed the median 13 m building.
-    if (enabledLayers.has("terrain-3d") && terrainGrid) out.push(terrain3dLayer(terrainGrid) as Layer);
+    if (is3D && enabledLayers.has("terrain-3d") && terrainGrid) out.push(terrain3dLayer(terrainGrid) as Layer);
     if (enabledLayers.has("satellite-himawari")) out.push(himawariInfraredLayer(0.55) as Layer);
     if (enabledLayers.has("satellite-esri")) out.push(esriSatelliteLayer(1) as Layer);
     // AirDash air-quality field (WAQI raster, token proxied through the API).
@@ -2011,7 +2061,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     if (enabledLayers.has("level-posts") && levelPosts.data.length > 0)
       out.push(levelPostsLayer(levelPosts.data) as Layer);
     if (enabledLayers.has("evac-villages") && evacRows.length > 0)
-      out.push(evacVillagesLayer(evacRows) as Layer);
+      out.push(evacVillagesLayer(evacRows, terrainOn ? .64 : 1) as Layer);
     if (enabledLayers.has("flood-extent-2025") && floodExtent.data.length > 0)
       out.push(floodExtentLayer(floodExtent.data) as Layer);
     if (enabledLayers.has("incidents-city-reports")) out.push(incidentLayer("incidents-city-reports", cityReports.data) as Layer);
@@ -2044,7 +2094,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     // Civic POIs (province-wide OSM: hospitals/schools/police/fire/temples/markets/...)
     if (enabledLayers.has("civic-points") && civicPoints) out.push(civicPointsLayer(civicPoints, { zoomBucket }) as Layer);
     // Waterways (canals + rivers + drains)
-    if (enabledLayers.has("waterways") && waterways) out.push(waterwaysLayer(waterways) as Layer);
+    if (enabledLayers.has("waterways") && waterways) out.push(waterwaysLayer(waterways, terrainOn) as Layer);
     // Unreviewed reaches stay neutral. Current measurements remain on station markers.
     if (enabledLayers.has("flood-risk-overlay") && waterways) {
       out.push(...(floodRiskOverlayLayer(waterways, waterGauges.data) as Layer[]));
@@ -2317,7 +2367,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
 
     return out;
   }, [
-    enabledLayers, zoomBucket, is3D, isSubstructure, campus, buildings,
+    enabledLayers, terrainOn, zoomBucket, is3D, isSubstructure, campus, buildings,
     memoizedBuildingsLayer, memoizedRoofsLayer, memoizedAerialRoofs, chediModelEnabled, automaticChedi,
     trafficSamples,
     transitStations, transitLines, roads,
@@ -3098,7 +3148,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
         <div className="map-host" ref={mapHostRef}>
           <div className="sr-only" role="status" aria-live="polite">
             Nakhon Si Thammarat map. {mapViewState.kind === "custom" ? mapViewState.label : `Current lens: ${LENSES.find((l) => l.id === lens)?.label ?? lens}`}.
-            {enabledLayers.size} layers are currently enabled. {demoStep != null ? "Use flyover controls to pause, choose a stop, explore a water-level what-if, or restore the previous map." : "Use Clean aerial view to inspect satellite imagery without data overlays."}
+            {enabledLayers.size} layers are currently enabled. {demoStep != null ? "Use flyover controls to pause, choose a stop, explore a water-level what-if, or restore the previous map." : "Change the basemap in map layers."}
           </div>
           <DeckGL
             initialViewState={initialViewState}
@@ -3127,6 +3177,11 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
               mapStyle={mapStyle}
               mapLib={maplibregl as unknown as typeof maplibregl}
               attributionControl={false}
+              onError={event => {
+                if (terrainOn && /contours|relief|terrain-subbasins/i.test(String(
+                  ("sourceId" in event && event.sourceId) || event.error?.message,
+                ))) setTerrainUnavailable(true);
+              }}
               renderWorldCopies={false}
             >
               {/* All satellite raster layers (Esri, GIBS, Google satellite/traffic)
@@ -3138,6 +3193,15 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
                   style sources, unlike dynamically-added <Source> overlays). */}
 
             </MapLibreMap>
+            {(({ viewport }: { viewport: Viewport }) => {
+              if (!terrainOn || viewport.zoom < 9 || viewport.zoom >= 11.5 || (isMobile && mobilePanel !== "map")) return null;
+              return terrainLabels.map(label => {
+                const [x, y] = viewport.project(label.geometry.coordinates);
+                if (x < 24 || x > viewport.width - 24 || y < 60 || y > viewport.height - 60) return null;
+                return <span className="terrain-elevation" key={label.properties.elev}
+                  style={{ left: x, top: y }}>{label.properties.elev} m</span>;
+              });
+            }) as unknown as ReactNode}
             {(({ viewport }: { viewport: Viewport }) => {
               if (!selectedGauge || demoStep != null || !enabledLayers.has("water-gauges") ||
                   (isMobile && mobilePanel !== "map")) return null;
@@ -3186,8 +3250,9 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
           />
           {demoStep == null && <MapOverlayControls
             mapViewState={mapViewState}
-            onAerialOnly={setAerialOnly}
-            onClearOverlays={clearOverlays}
+            basemap={basemap}
+            onBasemap={changeBasemap}
+            thai={locale === "th"}
             onRestoreLens={restoreLens}
             onTogglePanel={!isMobile ? () => {
               const open = cctvCommandOpen || !mapToolsOpen;
@@ -3198,6 +3263,12 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             panelOpen={mapToolsOpen && !cctvCommandOpen}
           />}
           {demoStep != null && <CityFlyover step={demoStep} playing={demoPlaying} reducedMotion={prefersReducedMotion()} onStep={step => { setDemoPlaying(false); setDemoStep(step); }} onPlay={() => { if (demoPlaying) { setDemoPlaying(false); flyCamera({ ...viewStateRef.current, transitionDuration: 0 }); } else { if (demoStep === CITY_FLYOVER.length - 1) setDemoStep(0); setDemoPlaying(true); } }} onClose={endCityDemo} level={scenarioLevel} onLevel={setScenarioLevel} stats={demoStats} coverage={infillBuildings ? "ready" : infillStatus} surveyStatus={roadLevels ? "ready" : surveyStatus} />}
+          {terrainOn && demoStep == null && (!isMobile || mobilePanel === "map") && (
+            <div className="terrain-credit">
+              {terrainUnavailable && <span role="status">{locale === "th" ? "แสดงถนนในพื้นที่ที่ขาดข้อมูลภูมิประเทศ" : "Streets shown where terrain is unavailable"}</span>}
+              <button type="button" onClick={openTerrainSources}>Copernicus GLO-30{terrainUnavailable ? " · !" : ""}</button>
+            </div>
+          )}
           <div className="map-navigation">
             {/* Compass and zoom share one edge and flow without offsets. */}
             <MapCompass bearing={observed.bearing} onResetNorth={() => { setDemoPlaying(false); resetNorth(); }} />
@@ -3277,6 +3348,17 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
       }}>
         {/* Tools precede news in both visual and keyboard order. */}
         <div className="right-layers">
+          <section className="terrain-tools" aria-label={locale === "th" ? "แผนที่พื้นฐานและลุ่มน้ำ" : "Basemap and watershed"}>
+            <div className="terrain-tools__actions">
+              {isMobile && <BasemapSelect value={basemap} onChange={changeBasemap} thai={locale === "th"} />}
+              {terrainOn && <button type="button" className="btn" onClick={showWatershed}>{locale === "th" ? "ดูลุ่มน้ำ" : "Watershed"}</button>}
+              {terrainOn && selectedGauge && <button type="button" className="btn" onClick={() => locateGauge(selectedGauge)}>{locale === "th" ? "กลับไปสถานี" : "Return to gauge"}</button>}
+              {!isMobile && (mapViewState.kind === "custom"
+                ? <button type="button" className="btn" onClick={restoreLens}>{locale === "th" ? "คืนชั้นข้อมูล" : "Restore overlays"}</button>
+                : <button type="button" className="btn" onClick={clearOverlays}>{locale === "th" ? "ซ่อนชั้นข้อมูล" : "Hide overlays"}</button>)}
+            </div>
+            {terrainOn && <TerrainSource thai={locale === "th"} />}
+          </section>
           <MemoLayerPalette
             lens={lens}
             onLensChange={onLensChange}

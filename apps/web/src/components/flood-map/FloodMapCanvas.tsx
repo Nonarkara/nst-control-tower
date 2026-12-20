@@ -5,26 +5,20 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { FeatureCollection, LineString, Point } from "geojson";
 import { areas, floodAssets, terrainAssets, type Area, type FloodMode, type HistoryDataset, type Profile } from "../../lib/floodMapEvidence";
 
+import { contourLayers, contourSource, reliefSource, useContourOverviewLabels } from "../../map/terrainReference";
+
 setWorkerUrl(workerUrl);
 const baseStyle: StyleSpecification = {
   version: 8,
   sources: {},
   layers: [{ id: "ground", type: "background", paint: { "background-color": "#14232b" } }],
 };
-const tileBounds: [number, number, number, number] = [99.62, 8.19, 100.23, 8.83];
 const initialView = { longitude: 99.90, latitude: 8.455, zoom: 10 };
 const places = [
   { x: 99.782646, y: 8.432906, th: "คีรีวง", en: "Kiri Wong" },
   { x: 99.9631, y: 8.4364, th: "ตัวเมือง", en: "NST city" },
   { x: 100.0304, y: 8.438141, th: "ปากนคร", en: "Pak Nakhon" },
 ];
-const terrainLabels = [
-  { x: 99.708425, y: 8.557084, metres: 1000 },
-  { x: 99.7875, y: 8.51778, metres: 500 },
-  { x: 99.85141, y: 8.46834, metres: 100 },
-  { x: 99.88966, y: 8.39485, metres: 25 },
-];
-
 export interface StationMark { key: string; kind: string; state: string; color: string }
 
 export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoints, onStation, roads, marks, scenarioCm, history, profile, cursor }:
@@ -46,6 +40,7 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
     features: [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: profile.map(([x, y]) => [x, y]) } }],
   }), [profile]);
   const tiles = ready && terrain;
+  const overviewLabels = useContourOverviewLabels(tiles);
   const origin = window.location.origin;
   useEffect(() => {
     if (!ready) return;
@@ -82,16 +77,11 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
       cursor="crosshair"
     >
       <NavigationControl position="top-right" showCompass={false} />
-      {tiles && <Source id="relief" type="raster" tiles={[origin + terrainAssets + "/relief/{z}/{x}/{y}.png"]} minzoom={9} maxzoom={12} bounds={tileBounds} tileSize={256}>
+      {tiles && <Source id="relief" {...reliefSource(origin)}>
         <Layer id="relief" type="raster" paint={{ "raster-opacity": 0.44, "raster-brightness-max": 0.55 }} />
       </Source>}
-      {tiles && <Source id="contours" type="vector" tiles={[origin + terrainAssets + "/contours/{z}/{x}/{y}.pbf"]} minzoom={9} maxzoom={12} bounds={tileBounds}>
-        <Layer id="contours" source-layer="contours" type="line"
-          filter={["==", ["%", ["get", "elev"], 100], 0]}
-          paint={{ "line-color": "#a9c5ce", "line-width": 1.15, "line-opacity": 0.64 }} />
-        <Layer id="minor-contours" source-layer="contours" type="line" minzoom={12}
-          filter={["!=", ["%", ["get", "elev"], 100], 0]}
-          paint={{ "line-color": "#a9c5ce", "line-width": .62, "line-opacity": 0.58 }} />
+      {tiles && <Source id="contours" {...contourSource(origin)}>
+        {contourLayers(true).map(layer => <Layer key={layer.id} {...layer} />)}
       </Source>}
       <Source id="subbasins" type="geojson" data={terrainAssets + "/subbasins.geojson"}>
         <Layer id="subbasins" type="line" paint={{ "line-color": "#c0a3d0", "line-opacity": .64, "line-width": 1, "line-dasharray": [3, 3] }} />
@@ -137,8 +127,11 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
       {zoom >= 9.5 && places.map(place => <Marker key={place.en} longitude={place.x} latitude={place.y} anchor="bottom" offset={[0, -7]}>
         <span className="flood-map-place">{thai ? place.th : place.en}</span>
       </Marker>)}
-      {tiles && zoom >= 10 && zoom <= 13 && area === "tha-dee" && terrainLabels.filter(label => label.metres % 100 === 0 || zoom >= 12).map(label =>
-        <Marker key={label.metres} longitude={label.x} latitude={label.y}><span className="flood-map-elevation">{label.metres} m</span></Marker>)}
+      {tiles && zoom >= 9 && zoom < 11.5 && area === "tha-dee" && overviewLabels.map(label => (
+        <Marker key={label.properties.elev} longitude={label.geometry.coordinates[0]} latitude={label.geometry.coordinates[1]}>
+          <span className="flood-map-elevation">{label.properties.elev} m</span>
+        </Marker>
+      ))}
     </MapView>
     {tiles && terrainFailed && <span className="flood-map-note" role="status">{thai ? "โหลดชั้นภูมิประเทศได้ไม่ครบ" : "Some terrain tiles are unavailable"}</span>}
     {tiles && contour != null && <span className="flood-map-note">{contour} m · EGM2008</span>}

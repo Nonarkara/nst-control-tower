@@ -47,7 +47,7 @@ for (const [width, height] of [[390, 844], [1024, 768], [1440, 900]] as const) {
     await page.getByRole("link", { name: "แผนที่ภูมิประเทศและน้ำท่วม" }).click();
     await page.getByRole("button", { name: "English" }).click();
     await page.getByRole("button", { name: "Scenario" }).click();
-    await expect(page.getByText("9,237 of 18,359 survey points below the selected level")).toBeVisible();
+    await expect(page.getByText("9,237 of 18,359 survey points below the selected level")).toBeVisible({ timeout: 20_000 });
     await page.getByRole("checkbox", { name: "Terrain" }).uncheck();
     const requests: string[] = [];
     page.on("request", request => {

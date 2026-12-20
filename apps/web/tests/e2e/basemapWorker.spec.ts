@@ -27,19 +27,19 @@ test("map worker is emitted as JavaScript rather than the SPA fallback", async (
 
 test("satellite replaces terrain and missing Google configuration keeps the selected base", async ({ page }) => {
   await page.goto("/");
-    await openMapTools(page);
+  await openMapTools(page);
   await page.getByRole("button", { name: /^Imagery layers/ }).click();
   const terrain = page.getByRole("checkbox", { name: /^3D Terrain/ });
-  const esri = page.getByRole("checkbox", { name: /^Satellite \(Esri HD\)/ });
+  const basemap = page.getByRole("combobox", { name: /Basemap|แผนที่พื้นฐาน/ });
   await expect(terrain).toBeChecked();
-  await esri.click();
-  await expect(esri).toBeChecked();
+  await basemap.selectOption("aerial");
+  await expect(basemap).toHaveValue("aerial");
   await expect(terrain).not.toBeChecked();
   const google = page.getByRole("checkbox", { name: /^Satellite \(Google HD\)/ });
   test.skip(!(await google.textContent())?.includes("needs key"), "This fallback contract requires a build without a Google key");
   await expect(google).toContainText("needs key");
   await google.click();
   await expect(google).not.toBeChecked();
-  await expect(esri).toBeChecked();
+  await expect(basemap).toHaveValue("aerial");
   await expect(page.getByText("Google imagery unavailable — no Google Maps key configured. Current map kept; use Satellite (Esri HD).", { exact: true })).toBeVisible();
 });
