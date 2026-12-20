@@ -41,6 +41,7 @@ interface Props {
   onOpenPlatform: () => void;
   onOpenFloodGuide: () => void;
   onOpenCctvCommand: () => void;
+  onFocusTemple?: () => void;
   onOpenHeritage3D?: () => void;
   onStartCityFlyover?: () => void;
   onFlip?: () => void;
@@ -208,6 +209,7 @@ export function TopBar({
   onOpenSheets,
   onOpenAtlas,
   onOpenFloodGuide,
+  onFocusTemple,
   onOpenHeritage3D,
   onStartCityFlyover,
   onOpenCctvCommand,
@@ -228,7 +230,7 @@ export function TopBar({
   const floodChecking = floodStates?.some(source => source.state === "checking");
   const incompleteFlood = floodStates?.some(source => source.usable < source.total);
   const floodDot = floodChecking ? "loading" : currentFlood === 3 && !incompleteFlood ? "live" : currentFlood > 0 ? "stale" : "unavailable";
-  const healthLabel = floodStates ? (floodChecking ? "FLOOD …" : "FLOOD " + currentFlood + "/3") : feedHealthShort(health.dot, notLive, feeds.length);
+  const healthLabel = floodStates ? (floodChecking ? "Feeds …" : "Feeds " + currentFlood + "/3") : feedHealthShort(health.dot, notLive, feeds.length);
   const healthWord = floodStates ? (floodChecking ? "Checking flood feeds" : currentFlood + " of 3 flood feeds current" + (incompleteFlood ? ". Incomplete station coverage" : "")) : health.word;
   const air = aqiBand(conditions?.aqi ?? null);
   const nextView = viewMode === "2D" ? "3D" : "2D";
@@ -330,6 +332,7 @@ export function TopBar({
             { label: "Data tables", group: "Data", ariaLabel: "Open data — every data.go.th dataset for Nakhon Si Thammarat as searchable tables", onSelect: () => window.location.assign("/data") },
             { label: "Atlas", group: "Data", ariaLabel: "Open atlas — outcome indicators and data sources", onSelect: onOpenAtlas },
             ...(onStartCityFlyover ? [{ label: "City flyover / บินชมเมือง3D", group: "City", onSelect: onStartCityFlyover }] : []),
+            ...(onFocusTemple ? [{ label: "Temple 3D / วัดพระมหาธาตุ", group: "City", ariaLabel: "Show Wat Mahathat in 3D", onSelect: onFocusTemple }] : []),
             ...(onOpenHeritage3D ? [{ label: "3D heritage — Phra Borommathat Chedi", group: "City", ariaLabel: "Open heritage 3D demo — photogrammetry viewer", onSelect: onOpenHeritage3D }] : []),
             // The analyst data view stays reachable, but not as a top-level
             // "Terminal" button in a mayor's header.

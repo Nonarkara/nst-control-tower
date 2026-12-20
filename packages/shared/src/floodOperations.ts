@@ -1,6 +1,8 @@
 import type { SourceMeta, WaterGauge, RainfallStation } from "./index.js";
 
 export interface RainWindPoint {
+  /** Start of the first complete rain interval, if supplied by this API version. */
+  rainWindowStartsAt?: string;
   key: string; nameTh: string; lat: number; lng: number;
   rain6hMm: number | null; rain12hMm: number | null; rain24hMm: number | null;
   peakHourMm: number | null; peakAt: string | null; windFromDeg: number | null; windKmh: number | null;

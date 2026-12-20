@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Feature, FeatureCollection, MultiPolygon, Polygon } from "geojson";
 import type { BuildingProperties } from "../map/layers";
 import { centroid } from "../lib/geo";
+import { useLocale } from "../hooks/useLocale";
 
 interface Hit {
   feature: Feature<Polygon | MultiPolygon, BuildingProperties>;
@@ -12,7 +13,6 @@ interface Hit {
 
 interface Props {
   buildings: FeatureCollection<Polygon | MultiPolygon, BuildingProperties> | null;
-  onTempleFocus?: () => void;
   onSelect: (centroid: [number, number], building: BuildingProperties) => void;
 }
 
@@ -20,7 +20,8 @@ interface Props {
 
 const LISTBOX_ID = "building-search-results";
 
-export function BuildingSearch({ buildings, onSelect, onTempleFocus }: Props) {
+export function BuildingSearch({ buildings, onSelect }: Props) {
+  const { locale } = useLocale();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -119,8 +120,8 @@ export function BuildingSearch({ buildings, onSelect, onTempleFocus }: Props) {
         }
         placeholder={
           buildings
-            ? `Search ${index.length} landmarks · "city hall" / "วัด" / "ตลาด"`
-            : "Loading Nakhon Si Thammarat buildings…"
+            ? (locale === "th" ? "ค้นหาสถานที่ · วัด / ตลาด" : "Find a landmark · city hall / market")
+            : (locale === "th" ? "กำลังโหลดรายชื่อสถานที่…" : "Loading landmarks…")
         }
         value={q}
         onChange={(e) => {
@@ -134,7 +135,6 @@ export function BuildingSearch({ buildings, onSelect, onTempleFocus }: Props) {
         spellCheck={false}
         autoComplete="off"
       />
-      {onTempleFocus && <button type="button" className="building-search__temple" onClick={onTempleFocus} aria-label="Show Wat Mahathat in 3D">TEMPLE 3D</button>}
       </div>
       {open && results.length > 0 && (
         <ul

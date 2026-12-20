@@ -1,0 +1,102 @@
+.flood-map-page {
+  color-scheme: dark;
+  background: #101c24;
+  color: #edf4f6;
+  min-height: 100dvh;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: clamp(12px, 2.1vw, 30px);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.flood-map-page :is(h1, h2, h3, h4) { color: inherit; }
+.flood-map-page a { color: #91dbf3; text-underline-offset: .2em; }
+.flood-map-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  border-bottom: 1px solid #324550;
+  padding-bottom: 13px;
+}
+.flood-map-header h1 { font-size: clamp(1.5rem, 3vw, 2.3rem); margin: 0; line-height: 1.25; }
+.flood-map-tools, .flood-map-modes, .flood-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.flood-map-tools { padding-block: 12px; }
+.flood-map-modes { gap: 4px; }
+.flood-map-page button:not(.maplibregl-ctrl button), .flood-map-page select {
+  color: #edf4f6;
+  background: #1c2e38;
+  border: 1px solid #526975;
+  border-radius: 5px;
+  min-height: 40px;
+  padding: 6px 10px;
+  font: inherit;
+  max-width: 100%;
+}
+.flood-map-page button[aria-pressed="true"] { background: #a4e4f3; border-color: #a4e4f3; color: #10202a; font-weight: 650; }
+.flood-map-page :focus-visible { outline: 3px solid #ffe39a; outline-offset: 2px; }
+.flood-map-page input:is([type="range"], [type="checkbox"]) { accent-color: #a4e4f3; }
+.flood-map-page input[type="range"] { display: block; width: 100%; min-height: 42px; }
+.flood-map-tools label { display: inline-flex; align-items: center; gap: 7px; }
+.flood-map-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(265px, 320px); gap: 16px; }
+.flood-map-spatial { min-width: 0; }
+.flood-map-view, .flood-map-empty {
+  width: 100%;
+  height: clamp(390px, 65vh, 720px);
+  border: 1px solid #405968;
+  border-radius: 7px;
+  overflow: hidden;
+  position: relative;
+}
+.flood-map-empty { display: grid; place-items: center; padding: 20px; text-align: center; background: #172933; }
+.flood-map-legend { padding: 8px 0; font-size: .82rem; gap: 6px 13px; color: #c8d8df; }
+.flood-map-water { color: #73ddea; }
+.flood-map-rain { color: #aec7ff; }
+.flood-map-dwr, .flood-map-marks { color: #e4bbf8; }
+.flood-map-scenario { color: #ffe39a; }
+.flood-map-muted, .flood-map-sources { color: #becfd6; }
+.flood-map-sources { font-size: .82rem; }
+.flood-map-evidence { min-width: 0; border-left: 1px solid #405968; padding: 4px 0 10px 15px; }
+.flood-map-evidence h2 { margin: 0; font-size: 1.2rem; }
+.flood-map-evidence p { margin: 7px 0 10px; }
+.flood-map-evidence label { display: block; margin: 9px 0; }
+.flood-map-evidence label select { display: block; width: 100%; }
+.flood-map-evidence details { padding: 10px 0; border-top: 1px solid #405968; }
+.flood-map-evidence summary, .flood-map-sources summary { cursor: pointer; }
+.flood-map-evidence summary { min-height: 36px; display: list-item; }
+.flood-map-evidence .flood-sources { font-size: .82rem; }
+.flood-map-evidence .flood-source-note { color: #becfd6; }
+.flood-map-profile { display: block; width: 100%; height: 106px; }
+.flood-map-place, .flood-map-elevation, .flood-map-note {
+  display: block;
+  background: #11212a;
+  color: #edf4f6;
+  border-radius: 3px;
+  padding: 2px 5px;
+  white-space: nowrap;
+  font-size: .75rem;
+  pointer-events: none;
+}
+.flood-map-note { position: absolute; left: 8px; bottom: 8px; }
+.flood-map-note + .flood-map-note { bottom: 34px; }
+.flood-map-crosshair { display: block; width: 13px; height: 13px; background: #ffe39a; border: 2px solid #17232c; border-radius: 50%; }
+@media (max-width: 700px) {
+  .flood-map-header { grid-template-columns: 1fr auto; gap: 6px 8px; }
+  .flood-map-header a { grid-column: 1; font-size: .88rem; }
+  .flood-map-header h1 { grid-column: 1; grid-row: 2; }
+  .flood-map-header button { grid-column: 2; grid-row: 1 / span 2; }
+  .flood-map-body { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .flood-map-view, .flood-map-empty { height: clamp(290px, 43vh, 420px); }
+  .flood-map-empty { height: 120px; }
+  .flood-map-tools { gap: 7px 11px; }
+  .flood-map-evidence { border-top: 1px solid #405968; border-left: 0; padding: 10px 0; }
+  .flood-map-page button:not(.maplibregl-ctrl button), .flood-map-page select { min-height: 44px; }
+  .flood-map-evidence summary { min-height: 44px; }
+}

@@ -1,0 +1,252 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import type { FeatureCollection, Point } from "geojson";
+import { hasDwrClassification, hasRainReading, hasRiverReading, OPERATIONAL_OBSERVATION_MAX_MIN } from "@nst/shared";
+import type { EwsStation, RainfallStation, WaterGauge } from "@nst/shared";
+import { FloodSourceDetails } from "./FloodSourceDetails";
+import { useFeed } from "../hooks/useFeed";
+import { API_BASE } from "../lib/apiBase";
+import { bankDistance, gaugeComparison, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
+import { areas, distanceKm, floodAssets, stationCoverage, stationKey, stationState, terrainAssets, validHistoryDataset } from "../lib/floodMapEvidence";
+import type { Area, FloodMode, FloodStation, HistoryDataset, Profile, StationState } from "../lib/floodMapEvidence";
+import type { CctvCamera } from "../map/layers";
+import type { StationMark } from "./flood-map/FloodMapCanvas";
+import { FloodProfile } from "./flood-map/FloodProfile";
+import "../styles/flood-map.css";
+
+const FloodMapCanvas = lazy(() => import("./flood-map/FloodMapCanvas"));
+const CameraWaterWatch = lazy(() => import("./CameraWaterWatch").then(m => ({ default: m.CameraWaterWatch })));
+const words = {
+  current: ["ปัจจุบัน", "Current"], history: ["ประวัติ", "History"], scenario: ["สถานการณ์", "Scenario"],
+  river: ["ระดับน้ำ", "River gauge"], rain: ["ฝน", "Rain gauge"], official: ["สถานะ DWR", "DWR status"],
+  recent: ["ข้อมูลล่าสุด", "Recent"], retained: ["ข้อมูลเก็บล่าสุด", "Retained"],
+  historical: ["ข้อมูลย้อนหลัง", "Historical"], unavailable: ["ข้อมูลไม่พร้อม", "Unavailable"],
+} as const;
+type Survey = FeatureCollection<Point, { z: number; set: string }>;
+type HistoryIndex = { datasets: HistoryDataset[] };
+
+function useAsset<T>(url: string, enabled: boolean) {
+  const [state, setState] = useState<{ data: T | null; failed: boolean }>({ data: null, failed: false });
+  useEffect(() => {
+    if (!enabled || state.data || state.failed) return;
+    const abort = new AbortController();
+    fetch(url, { signal: abort.signal })
+      .then(response => {
+        if (!response.ok) throw new Error("Asset unavailable");
+        return response.json() as Promise<T>;
+      })
+      .then(data => { if (!abort.signal.aborted) setState({ data, failed: false }); })
+      .catch(() => { if (!abort.signal.aborted) setState({ data: null, failed: true }); });
+    return () => abort.abort();
+  }, [enabled, state.data, state.failed, url]);
+  return state;
+}
+
+function webglAvailable(): boolean {
+  try {
+    const context = document.createElement("canvas").getContext("webgl2");
+    context?.getExtension("WEBGL_lose_context")?.loseContext();
+    return Boolean(context);
+  } catch {
+    return false;
+  }
+}
+
+export default function FloodMapPage() {
+  const [mode, setMode] = useState<FloodMode>("current");
+  const [area, setArea] = useState<Area>("tha-dee");
+  const [thai, setThai] = useState(true);
+  const [terrain, setTerrain] = useState(true);
+  const [now, setNow] = useState(Date.now);
+  const [mapEnabled] = useState(webglAvailable);
+  const [selectedKey, setSelectedKey] = useState("");
+  const [stationFilter, setStationFilter] = useState<FloodStation["kind"]>("river");
+  const [scenario, setScenario] = useState(150);
+  const [historyId, setHistoryId] = useState("");
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileIndex, setProfileIndex] = useState(50);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const inspector = useRef<HTMLDetailsElement>(null);
+  const inspectorSummary = useRef<HTMLElement>(null);
+  const water = useFeed<WaterGauge>(API_BASE + "/api/water/gauges", 60_000, 25_000);
+  const rain = useFeed<RainfallStation>(API_BASE + "/api/water/rain", 60_000, 25_000);
+  const ews = useFeed<EwsStation>(API_BASE + "/api/water/ews", 60_000, 25_000);
+  const cameras = useFeed<CctvCamera>(cameraOpen && mode === "current" && selectedKey ? API_BASE + "/api/cctv/nst-municipality" : "", 300_000);
+  const roads = useAsset<Survey>("/geo/nst/hii/road-levels.geojson", mode === "scenario");
+  const marks = useAsset<Survey>("/geo/nst/hii/flood-marks.geojson", mode !== "current");
+  const history = useAsset<HistoryIndex>(floodAssets + "/history-v1.json", mode === "history");
+  const profiles = useAsset<Record<Area, Profile>>(terrainAssets + "/profiles.json", terrain && profileOpen);
+  const profile = terrain && profileOpen ? profiles.data?.[area] ?? null : null;
+  const label = (th: string, en: string) => thai ? th : en;
+  const word = (pair: readonly [string, string]) => pair[thai ? 0 : 1];
+  useEffect(() => {
+    document.title = thai ? "แผนที่เฝ้าระวังน้ำท่วม · นครศรีธรรมราช" : "Flood map · Nakhon Si Thammarat";
+    document.documentElement.lang = thai ? "th" : "en";
+  }, [thai]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const stations = useMemo<FloodStation[]>(() => [
+    ...water.data.map(row => ({ kind: "river" as const, row })),
+    ...rain.data.map(row => ({ kind: "rain" as const, row })),
+    ...ews.data.map(row => ({ kind: "official" as const, row })),
+  ].filter(({ row }) => Number.isFinite(row.lng) && Number.isFinite(row.lat) && row.lng >= 98 && row.lng <= 102 && row.lat >= 6 && row.lat <= 11),
+  [water.data, rain.data, ews.data]);
+  const feeds = { river: water, rain, official: ews };
+  const stateFor = (station: FloodStation) => stationState(station, feeds[station.kind].fallbackTier, now);
+  const sourceCounts = {
+    river: stationCoverage(water, hasRiverReading),
+    rain: stationCoverage(rain, hasRainReading),
+    official: stationCoverage(ews, station => !station.stale && hasDwrClassification(station)),
+  };
+  const [southwest, northeast] = areas[area].bounds;
+  const inView = stations.filter(({ row }) => row.lng >= southwest[0] && row.lng <= northeast[0] && row.lat >= southwest[1] && row.lat <= northeast[1]);
+  const stationPoints: FeatureCollection<Point, StationMark> = {
+    type: "FeatureCollection",
+    features: inView.map(station => {
+      const state = stateFor(station);
+      const colors = { river: "#5ddbeb", rain: "#9cbdff", official: "#dfb5fa" };
+      const alert = station.kind === "official" && station.row.status >= 1;
+      const color = state === "current" ? (alert ? "#ffc06b" : colors[station.kind]) : state === "retained" ? "#d5c399" : "#acb9bc";
+      return { type: "Feature", geometry: { type: "Point", coordinates: [station.row.lng, station.row.lat] },
+        properties: { key: stationKey(station), kind: station.kind, state, color } };
+    }),
+  };
+  const selected = inView.find(station => stationKey(station) === selectedKey);
+  const availableHistory = Array.isArray(history.data?.datasets) ? history.data.datasets.filter(validHistoryDataset) : [];
+  const activeHistory = availableHistory.find(scene => scene.id === historyId) ?? availableHistory[0] ?? null;
+  const below = useMemo(() => roads.data?.features.filter(feature => Math.round(feature.properties.z * 100) < scenario).length ?? 0, [roads.data, scenario]);
+  const nearestCamera = selected && cameraOpen ? cameras.data
+    .filter(camera => camera.category === "water" && Number.isFinite(camera.lat) && Number.isFinite(camera.lng))
+    .map(camera => ({ camera, distance: distanceKm([selected.row.lng, selected.row.lat], [camera.lng, camera.lat]) }))
+    .filter(result => result.distance <= 3)
+    .sort((a, b) => a.distance - b.distance)[0] : null;
+
+  function chooseStation(id: string) {
+    const next = inView.find(station => stationKey(station) === id);
+    if (!next) return;
+    setSelectedKey(id);
+    setStationFilter(next.kind);
+    setCameraOpen(false);
+    if (inspector.current) inspector.current.open = true;
+    inspectorSummary.current?.focus();
+  }
+
+  const describeState = (status: StationState) => status === "current" ? word(words.recent) : word(words[status]);
+  const sayTime = (value: string) => gaugeObservationTime(value, thai ? "th" : "en");
+  const publishedAt = (value: string) => new Date(value).toLocaleString(thai ? "th-TH" : "en-GB", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" });
+  const formatNumber = (number: number) => number.toLocaleString(thai ? "th-TH" : "en");
+  return <main className="flood-map-page" lang={thai ? "th" : "en"}>
+    <header className="flood-map-header">
+      <a href="/flood-ops">{label("← เฝ้าระวังน้ำท่วม", "← Flood Watch")}</a>
+      <h1>{label("แผนที่เฝ้าระวังน้ำท่วม", "Flood operations map")}</h1>
+      <button type="button" onClick={() => setThai(!thai)} lang={thai ? "en" : "th"}>{thai ? "English" : "ไทย"}</button>
+    </header>
+    <div className="flood-map-tools">
+      <div className="flood-map-modes" role="group" aria-label={label("มุมมอง", "Map mode")}>
+        {(["current", "history", "scenario"] as const).map(value =>
+          <button key={value} type="button" aria-pressed={mode === value} onClick={() => { setMode(value); setCameraOpen(false); }}>{word(words[value])}</button>)}
+      </div>
+      <label>{label("พื้นที่", "Area")} <select value={area} onChange={event => {
+        setArea(event.target.value as Area); setSelectedKey(""); setCameraOpen(false); setProfileIndex(50);
+      }}>{Object.entries(areas).map(([key, value]) => <option value={key} key={key}>{thai ? value.th : value.en}</option>)}</select></label>
+      <label><input type="checkbox" checked={terrain} onChange={event => setTerrain(event.target.checked)} /> {label("ภูมิประเทศ", "Terrain")}</label>
+    </div>
+    <div className="flood-map-body">
+      <div className="flood-map-spatial">
+        {mapEnabled ? <Suspense fallback={<div className="flood-map-empty" role="status">{label("กำลังเปิดแผนที่", "Loading map")}</div>}>
+          <FloodMapCanvas area={area} mode={mode} thai={thai} terrain={terrain} stationPoints={stationPoints} onStation={chooseStation}
+            roads={roads.data} marks={marks.data} scenarioCm={scenario} history={mode === "history" ? activeHistory : null}
+            profile={profile} cursor={profile?.[profileIndex] ?? null} />
+        </Suspense> : <div className="flood-map-empty" role="status">{label("แผนที่เปิดไม่ได้ ตรวจข้อมูลจากรายการด้านล่าง", "Map unavailable. The evidence panel remains available.")}</div>}
+        <div className="flood-map-legend">
+          {mode === "current" && <>
+            <span className="flood-map-water">● {label("ระดับน้ำ", "River")}</span>
+            <span className="flood-map-rain">• {label("ฝน", "Rain")}</span>
+            <span className="flood-map-dwr">● {label("สถานะ DWR", "DWR status")}</span>
+            <span>● {label("ข้อมูลเก่าหรือขาด", "Older or missing")}</span>
+          </>}
+          {mode !== "current" && <span className="flood-map-marks">● {label("รอยคราบน้ำท่วมที่สำรวจ", "Surveyed high-water marks")}</span>}
+          {mode === "scenario" && <><span className="flood-map-scenario">● {label("จุดถนนต่ำกว่าระดับ", "Survey points below level")}</span><span>● {label("จุดสำรวจอื่น", "Other survey points")}</span></>}
+          {mode === "history" && activeHistory && <span>{activeHistory.kind === "recurrent" ? label("พื้นที่ท่วมซ้ำซาก", "Recurring flood areas") : label("พื้นที่ตรวจพบน้ำท่วม", "Detected flooding")} · {label("เส้นประคือขอบเขตที่มีข้อมูล", "Dashed line shows valid coverage")}</span>}
+          <span>┄ {label("ลุ่มน้ำย่อย", "Sub-basins")}</span>
+          {terrain && <span>{label("เส้นระดับ 100 ม. · ซูมเพื่อดูช่วง 25 ม.", "100 m contours · 25 m when zoomed in")}</span>}
+        </div>
+        <details className="flood-map-sources">
+          <summary>{label("แหล่งข้อมูลและความละเอียด", "Sources and resolution")}</summary>
+          <p>{label("ขอบเขตลุ่มน้ำย่อยระดับภูมิภาค HydroBASINS ไม่แสดงทางระบายน้ำรายถนน", "HydroBASINS v1c level 8 sub-basins use regional terrain. Street drainage can differ.")} <a href="https://www.hydrosheds.org/products/hydrobasins">HydroBASINS</a></p>
+          <p>{label("เส้นลำน้ำและเขตเทศบาล", "Waterways and municipal boundary")} · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></p>
+          <p>{label("แบบจำลองพื้นผิว 30 ม. รวมอาคารและพืชพรรณ · EGM2008", "30 m surface model with buildings and vegetation · EGM2008")}. Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
+        </details>
+      </div>
+      <section className="flood-map-evidence" aria-label={label("หลักฐาน", "Evidence")}>
+        {mode === "current" && <>
+          <h2>{label("สถานีตรวจวัด", "Station observations")}</h2>
+          <p className="flood-map-muted">{label("ข้อมูลตามเวลาที่สถานีวัด · ICT", "Station observation time · ICT")} · {OPERATIONAL_OBSERVATION_MAX_MIN / 60} h</p>
+          <FloodSourceDetails sources={sourceCounts} now={now} thai={thai} details />
+          <p><a href="https://www.tmd.go.th/warning-and-events/warning-storm">{label("ประกาศทางการ · กรมอุตุนิยมวิทยา", "Official warnings · TMD")}</a></p>
+          <details ref={inspector} open={!mapEnabled || undefined}>
+            <summary ref={inspectorSummary}>{selected?.row.name ?? label("เลือกสถานีเพื่อตรวจสอบ", "Select a station to inspect")}</summary>
+            <label>{label("ประเภทสถานี", "Station type")} <select value={stationFilter} onChange={event => {
+              setStationFilter(event.target.value as FloodStation["kind"]); setSelectedKey(""); setCameraOpen(false);
+            }}>{(["river","rain","official"] as const).map(kind => <option key={kind} value={kind}>{word(words[kind])}</option>)}</select></label>
+            <label>{label("สถานี", "Station")} <select value={selectedKey} onChange={event => chooseStation(event.target.value)}>
+              <option value="">{label("เลือกสถานี", "Choose a station")}</option>
+              {inView.filter(s => s.kind === stationFilter).map(s => <option key={stationKey(s)} value={stationKey(s)}>{s.row.name} · {describeState(stateFor(s))}</option>)}
+            </select></label>
+            {inView.every(s => s.kind !== stationFilter) && <p role="status">{label("ไม่มีสถานีประเภทนี้ในพื้นที่ที่เลือก", "No stations of this type in the selected area.")}</p>}
+            {selected && <>
+              <p>{describeState(stateFor(selected))} · {sayTime(selected.row.observedAt)} ICT</p>
+              {selected.kind === "river" && <RiverReading row={selected.row} thai={thai} />}
+              {selected.kind === "rain" && <p>{label("ฝนสะสม 24 ชม.", "24-hour rainfall")} · {selected.row.rain24h != null && selected.row.rain24h >= 0 ? selected.row.rain24h.toFixed(1) + " mm" : "—"}</p>}
+              {selected.kind === "official" && <p>{label("ระดับแจ้งเตือนที่สถานี", "Station alert level")} · {hasDwrClassification(selected.row) ? selected.row.status + "/3" : "—"}</p>}
+              <p><a href={selected.kind === "official" ? "https://ews.dwr.go.th/" : "https://nakhonsithammarat.thaiwater.net/"}>{selected.kind === "official" ? "DWR Early Warning" : gaugeSource(feeds[selected.kind].source, thai ? "th" : "en")}</a></p>
+              <button type="button" aria-expanded={cameraOpen} onClick={() => setCameraOpen(!cameraOpen)}>{label("กล้องใกล้เคียง", "Nearby water cameras")}</button>
+              {cameraOpen && (nearestCamera ? <div><p>{nearestCamera.distance.toFixed(1)} km · {label("ระยะตรงจากสถานี", "Straight-line distance from station")}</p>
+                <Suspense fallback={label("กำลังเปิดกล้อง", "Loading camera")}><CameraWaterWatch cameras={[nearestCamera.camera]} compact /></Suspense></div>
+                : <p>{cameras.fallbackTier === "loading" ? label("กำลังค้นหากล้อง", "Checking cameras") : label("ไม่มีกล้องน้ำที่ยืนยันได้ในระยะ 3 กม.", "No available camera listing within 3 km.")}</p>)}
+            </>}
+          </details>
+        </>}
+        {mode === "history" && <>
+          <h2>{label("หลักฐานน้ำท่วมย้อนหลัง", "Historical flood evidence")}</h2>
+          {activeHistory ? <>
+            <label>{label("ชุดข้อมูล", "Dataset")} <select value={activeHistory.id} onChange={event => setHistoryId(event.target.value)}>
+              {availableHistory.map(scene => <option key={scene.id} value={scene.id}>{scene.label}</option>)}
+            </select></label>
+            <p>{publishedAt(activeHistory.start)} – {publishedAt(activeHistory.end)} ICT</p>
+            <p>{label("แสดงผลเฉพาะบริเวณที่มีข้อมูลที่ใช้ได้", "Detection applies within the labelled coverage.")} <a href={activeHistory.sourceUrl}>GISTDA</a></p>
+          </> : <p role="status">{label("ยังไม่มีชั้นข้อมูลดาวเทียมและพื้นที่ท่วมซ้ำซากที่ตรวจสอบแล้ว", "Verified satellite and recurrence layers are unavailable.")} <a href="https://opendata.gistda.or.th/dataset/flood-disaster-data">GISTDA</a></p>}
+          <p>{label("รอยคราบน้ำจากการสำรวจ HII ปี 2568 · พายุปาบึก 2562 และฤดูน้ำท่วมทั่วไป", "HII survey, 2025 · Pabuk 2019 and ordinary seasonal high-water marks")}</p>
+          <a href="https://nakhonsithammarat.thaiwater.net/flood-mark">{label("ดูรอยคราบน้ำและข้อมูลสำรวจ", "View flood-mark records")}</a>
+        </>}
+        {mode === "scenario" && <>
+          <h2>{label("เปรียบเทียบระดับถนน", "Surveyed road elevations")}</h2>
+          <label>{label("ระดับสมมติ", "Hypothetical level")} <strong>{(scenario / 100).toFixed(2)} m MSL</strong>
+            <input type="range" min={80} max={300} step={1} value={scenario} aria-valuetext={(scenario / 100).toFixed(2) + " m MSL"} onChange={event => setScenario(Number(event.target.value))} />
+          </label>
+          <p aria-live="polite">{roads.data ? (thai ? `${formatNumber(below)} จาก ${formatNumber(roads.data.features.length)} จุดสำรวจต่ำกว่าระดับ` : `${formatNumber(below)} of ${formatNumber(roads.data.features.length)} survey points below the selected level`) :
+            roads.failed ? label("โหลดข้อมูลสำรวจไม่ได้", "Road survey unavailable") : label("กำลังโหลดข้อมูลสำรวจ", "Loading survey points")}</p>
+          <p>{label("สำรวจเฉพาะถนนพื้นที่ราบตะวันออก · เปรียบเทียบระดับคงที่ ไม่มีการจำลองการไหล", "Survey covers eastern lowland roads. Static level comparison only. Inundation, flow and road access remain unverified.")}</p>
+          {area !== "tha-dee" && <button type="button" onClick={() => setArea("tha-dee")}>{label("ไปยังพื้นที่สำรวจ", "Go to survey area")}</button>}
+        </>}
+        {terrain && <details onToggle={event => setProfileOpen(event.currentTarget.open)}>
+          <summary>{label("แนวตัดระดับภูมิประเทศ", "Terrain cross-section")}</summary>
+          {profile && <FloodProfile thai={thai} profile={profile} index={profileIndex} onIndex={setProfileIndex} />}
+          {profileOpen && !profile && <p>{profiles.failed ? label("ไม่มีข้อมูลแนวตัด", "Cross-section unavailable") : label("กำลังโหลดแนวตัด", "Loading cross-section")}</p>}
+        </details>}
+      </section>
+    </div>
+  </main>;
+}
+
+function RiverReading({ row, thai }: { row: WaterGauge; thai: boolean }) {
+  const lang = thai ? "th" : "en";
+  const margin = bankDistance(row.diffFromBank, lang);
+  const comparison = gaugeComparison(row, lang);
+  return <>
+    <p>{margin ? [margin.value, margin.relation].filter(Boolean).join(" ") : (thai ? "ระยะจากตลิ่งไม่ทราบ" : "Distance to bank unavailable")} · {gaugeTrend(row, lang)}</p>
+    {comparison && <small>{comparison}</small>}
+  </>;
+}

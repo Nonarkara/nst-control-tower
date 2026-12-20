@@ -1,3 +1,4 @@
+import { gaugeTrendLabel } from "@nst/shared";
 /**
  * The mayor's desk — one screen, most important first.
  *
@@ -134,20 +135,8 @@ export function riverLevel(freeboard: number | null): DeskLevel {
   return "good";
 }
 
-function trendTh(gauge: { trend: string; levelPrev?: number | null }): string {
-  if (gauge.trend === "rising") return "กำลังขึ้น";
-  if (gauge.trend === "falling") return "กำลังลด";
-  return gauge.trend === "stable" && gauge.levelPrev != null && Number.isFinite(gauge.levelPrev) ? "ทรงตัว" : "ไม่ยืนยันแนวโน้ม (ไม่มีค่าก่อนหน้า)";
-}
-
-function trendEn(gauge: Parameters<typeof trendTh>[0]): string {
-  if (gauge.trend === "rising") return "Rising";
-  if (gauge.trend === "falling") return "Falling";
-  return gauge.trend === "stable" && Number.isFinite(gauge.levelPrev) ? "Steady" : "Trend unconfirmed";
-}
-
 export function riverPart(
-  gauges: Array<{ id: string; name: string; stationCode?: string | null; diffFromBank: number | null; trend: string; levelPrev?: number | null; observedAt: string }>,
+  gauges: Array<{ id: string; name: string; stationCode?: string | null; diffFromBank: number | null; trend: Parameters<typeof gaugeTrendLabel>[0]["trend"]; levelPrev?: number | null; observedAt: string }>,
   now: number,
 ): DeskPart {
   if (!gauges.length) {
@@ -176,7 +165,7 @@ export function riverPart(
   const near = graded.filter(x => x.freeboard! <= 0.3);
   const name = `${top.g.name}${top.g.stationCode ? ` (${top.g.stationCode})` : ""}`;
   const level = riverLevel(top.freeboard);
-  const trend = trendTh(top.g);
+  const trend = gaugeTrendLabel(top.g, "th");
   const distanceEn = top.freeboard! <= 0
     ? fmt(-top.freeboard!, 2) + " m at/above bank"
     : fmt(top.freeboard!, 2) + " m below bank";
@@ -195,15 +184,15 @@ export function riverPart(
     ...RIVER,
     level,
     coverageIncomplete: ungraded > 0 || current.length < gauges.length,
-    headlineEn: name + " " + distanceEn + " · " + trendEn(top.g),
+    headlineEn: name + " " + distanceEn + " · " + gaugeTrendLabel(top.g, "en"),
     headlineTh: `${name} ${distance} · ${trend}`,
     th: `${lead} · ${trend} · ${coverage}${ungradedNote}`,
     evidence: graded.slice(0, 3).map(x =>
-      `${x.g.name}${x.g.stationCode ? ` (${x.g.stationCode})` : ""} — ${x.freeboard! <= 0 ? `เหนือ/ถึงตลิ่ง ${fmt(-x.freeboard!, 2)} ม.` : `เหลือถึงตลิ่ง ${fmt(x.freeboard!, 2)} ม.`} · ${trendTh(x.g)}`),
+      `${x.g.name}${x.g.stationCode ? ` (${x.g.stationCode})` : ""} — ${x.freeboard! <= 0 ? `เหนือ/ถึงตลิ่ง ${fmt(-x.freeboard!, 2)} ม.` : `เหลือถึงตลิ่ง ${fmt(x.freeboard!, 2)} ม.`} · ${gaugeTrendLabel(x.g, "th")}`),
     evidenceEn: graded.slice(0, 3).map(({g, freeboard}) => {
       const name = g.name + (g.stationCode ? " (" + g.stationCode + ")" : "");
       const distance = freeboard! <= 0 ? fmt(-freeboard!, 2) + " m at/above bank" : fmt(freeboard!, 2) + " m below bank";
-      return name + " — " + distance + " · " + trendEn(g);
+      return name + " — " + distance + " · " + gaugeTrendLabel(g, "en");
     }),
     en: `${near.length ? `${near.length} gauge(s) at/near the bank — ` : level === "watch" ? "Inside 30 cm of the bank is not reached, but closest " : "No reporting gauge near the bank · closest "}${name} ${distanceEn} · ${coverageEn}${ungradedNoteEn}`,
     observedAt: top.g.observedAt,
@@ -955,8 +944,8 @@ export async function withinDeskBudget<T>(work: Promise<T>, timeoutMs = 14_000):
 // the data centre's edge cache: a cold instance seeds itself from it as an
 // EXPIRED entry, so it answers at once (aged honestly by ageMayorDesk) and
 // refreshes in the background.
-// Do not seed briefs synthesized before excluded-station coverage was retained.
-const DESK_EDGE_KEY = "https://nst-control-tower-api.internal/mayor-desk-v2";
+// Seed only briefs that used the shared observation source.
+const DESK_EDGE_KEY = "https://nst-control-tower-api.internal/mayor-desk-v3";
 export const DESK_RETENTION_MS = MAYOR_DESK_RETENTION_MS;
 const DESK_EDGE_TTL_S = DESK_RETENTION_MS / 1000;
 
@@ -1013,14 +1002,14 @@ function isDeskEdgeFeed(value: unknown): value is NormalizedFeed<MayorDesk> {
 }
 
 async function seedDeskFromEdge(): Promise<void> {
-  if (hasCacheEntry("mayor-desk", canRetainDesk)) return;
+  if (hasCacheEntry("mayor-desk-shared-observations", canRetainDesk)) return;
   const cache = edgeCache();
   if (!cache) return;
   try {
     const hit = await deskEdgeDeadline(cache.match(new Request(DESK_EDGE_KEY)));
     if (!hit) return;
     const feed: unknown = await deskEdgeDeadline(hit.json());
-    if (isDeskEdgeFeed(feed)) setCache("mayor-desk", feed, -1);
+    if (isDeskEdgeFeed(feed)) setCache("mayor-desk-shared-observations", feed, -1);
     else console.warn("mayor-desk edge snapshot invalid or expired");
   } catch (err) {
     console.warn("mayor-desk edge read failed", (err as Error).message);
@@ -1042,7 +1031,7 @@ async function storeDeskAtEdge(feed: NormalizedFeed<MayorDesk>): Promise<void> {
 export async function fetchMayorDesk(env: MayorDeskEnv = {}): Promise<NormalizedFeed<MayorDesk>> {
   const requestStartedAt = Date.now();
   await seedDeskFromEdge();
-  const feed = await cachedWithStale<NormalizedFeed<MayorDesk>>("mayor-desk", 60, async () => {
+  const feed = await cachedWithStale<NormalizedFeed<MayorDesk>>("mayor-desk-shared-observations", 60, async () => {
     const now = Date.now();
     const [observations, weather, ews, news] = await Promise.allSettled([
       withinDeskBudget(fetchFloodObservations(), 21_000),

@@ -1,3 +1,4 @@
+import { openMore } from "./floodSmokeHelpers";
 import { test, expect } from "./fixtures";
 import { readFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -21,6 +22,7 @@ test("aerial-reviewed roof forms render with provenance and no geometry errors",
   page.on("console", m => { if (m.type() === "error" && /building-roofs|municipality-buildings|tessellat|shader/i.test(m.text())) errors.push(m.text()); });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
+  await openMore(page);
   await page.getByRole("button", { name: "Show Wat Mahathat in 3D", exact: true }).click();
   for (const example of examples) {
     const label = `Roof sample ${examples.indexOf(example) + 1}`;

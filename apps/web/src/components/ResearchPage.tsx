@@ -72,20 +72,21 @@ export default function ResearchPage() {
           <p className="research-status">{PAPER.status}</p>
           <h1 id="paper-title" className="research-title">The Last Mile Is Institutional</h1>
           <p className="research-subtitle">{PAPER.subtitle}</p>
-          <ul className="research-authors">
-            {PAPER.authors.map((a) => (
-              <li key={a.name}>
-                <b>{a.name}</b> <span lang="th">({a.th})</span>
-                <span className="research-affil">{a.affil}</span>
-              </li>
-            ))}
-          </ul>
-
-          <div className="research-actions">
-            <a className="btn btn--primary" href={PAPER.pdf} download>Download PDF · {PAPER.pages} pages</a>
-            <a className="btn" href={PAPER.html} target="_blank" rel="noopener">Read HTML ↗</a>
-            <a className="btn" href={PAPER.pdf} target="_blank" rel="noopener">Open PDF ↗</a>
+          <div className="research-actions research-actions--paper">
+            <a className="btn btn--primary" href={PAPER.html} target="_blank" rel="noopener">Read HTML ↗</a>
+            <a className="btn" href={PAPER.pdf} download aria-label={`Download PDF · ${PAPER.pages} pages`}>Download PDF</a>
+            <a className="research-open-pdf" href={PAPER.pdf} target="_blank" rel="noopener">Open PDF ↗</a>
           </div>
+          <p className="research-byline">{PAPER.authors.map(author => author.name).join(" · ")}</p>
+          <details className="research-affiliations">
+            <summary>Authors and affiliations</summary>
+            <ul className="research-authors">
+              {PAPER.authors.map(author => <li key={author.name}>
+                <b>{author.name}</b> <span lang="th">({author.th})</span>
+                <span className="research-affil">{author.affil}</span>
+              </li>)}
+            </ul>
+          </details>
 
           <section aria-labelledby="findings-title">
             <h2 id="findings-title" className="research-h2">What it measured</h2>

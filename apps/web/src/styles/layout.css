@@ -5255,3 +5255,32 @@ input:focus-visible,
 /* With no ledger, the board is a short evidence-gap briefing, not empty tracks. */
 .ops-body--empty { display: block; max-width: 72ch; }
 .ops-body--empty .ops-grid { display: block; margin-bottom: var(--s-4); }
+
+.gauge-map-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  z-index: 3;
+}
+.gauge-map-label {
+  position: absolute;
+  top: 13px;
+  transform: translateX(-50%);
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 180px;
+  width: max-content;
+  padding: 4px 10px;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  background: var(--panel);
+  font: 650 var(--text-xs) / 1.25 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.gauge-map-leader {
+  position: absolute;
+  height: 1px;
+  background: var(--ink);
+  transform-origin: left center;
+  pointer-events: none;
+}

@@ -86,3 +86,10 @@
   .research-viewer { display: none; }
   .research-findings > div { grid-template-columns: 5.5rem minmax(0, 1fr); }
 }
+
+.research-actions--paper { margin-bottom:var(--s-2); gap:var(--s-1) var(--s-2); }
+.research-actions--paper .btn { font-size:var(--text-sm); padding-inline:var(--s-2); }
+.research-open-pdf { display:inline-flex; align-items:center; min-height:44px; color:var(--accent); font-size:var(--text-sm); }
+.research-byline { font-size:var(--text-sm); margin:0; color:var(--ink-2); }
+.research-affiliations { margin-bottom:var(--s-3); font-size:var(--text-sm); }
+.research-affiliations summary { min-height:44px; align-content:center; cursor:pointer; }

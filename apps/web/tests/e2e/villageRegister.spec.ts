@@ -17,6 +17,7 @@ for (const width of [390,1024,1440]) test(`village register is evidence, not an 
   await expect(panel).toContainText("No live signal — the register lists evacuation when this village floods.");
   await expect(panel).toContainText("Confirm current conditions and any evacuation decision with the responsible local authority.");
   await expect(panel).not.toContainText("residents must leave");
+  await panel.getByText("Ranked villages (1)", {exact: false}).click();
   await expect(panel.getByRole("button",{name:"Show village",exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   const dir=process.env.NST_DESK_ARTIFACT_DIR;

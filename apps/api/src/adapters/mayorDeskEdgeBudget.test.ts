@@ -64,7 +64,7 @@ it("expired in-memory/cooldown evidence cannot block a newer edge seed",async()=
  const match=vi.fn(async()=>Response.json(newer));
  vi.stubGlobal("caches",{default:{match,put:async()=>{}}});
  const {setCache,withCacheLifetime}=await import("../lib/cache");
- setCache("mayor-desk",first,3600); // model disk hydration/retry extending cache TTL
+ setCache("mayor-desk-shared-observations",first,3600); // model disk hydration/retry extending cache TTL
  const lifetime:Promise<unknown>[]=[];
  const result=await withCacheLifetime(p=>lifetime.push(p),()=>fetchMayorDesk());
  expect(match).toHaveBeenCalledOnce();expect(result.features[0].generatedAt).toBe(stamp);

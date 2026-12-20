@@ -42,7 +42,7 @@ const ews = (over: Record<string, unknown> = {}) => ({
 describe("the river part", () => {
   const gauge = (over: Record<string, unknown> = {}) => ({
     id: "g1", name: "ปากนคร", stationCode: "PTTEP3", diffFromBank: -1.5,
-    trend: "stable", levelPrev: 1.5, observedAt: minutesAgo(10), ...over,
+    trend: "stable" as const, levelPrev: 1.5, observedAt: minutesAgo(10), ...over,
   });
 
   it("a gauge over the bank is critical, inside 30 cm is an alert", () => {

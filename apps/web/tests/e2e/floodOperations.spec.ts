@@ -201,3 +201,12 @@ for (const width of [390,1024,1440]) test(`retained DWR warnings stay historical
  await page.getByRole('button',{name:'English summary',exact:true}).click();
  await expect(page.getByRole('region',{name:'English operational summary'})).toContainText('DWR warning state cannot be confirmed');
 });
+
+test("a direct duty link scrolls to the instructions after the route loads", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/flood/operations?**", r => r.fulfill({ json: { features: [observation], meta } }));
+  await page.goto("/flood-ops#duty-actions");
+  const duty = page.locator("#duty-actions");
+  await expect(duty).toBeFocused();
+  await expect(duty).toBeInViewport();
+});

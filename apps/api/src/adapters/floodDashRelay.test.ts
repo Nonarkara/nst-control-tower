@@ -74,10 +74,10 @@ describe("mapRelayWater", () => {
     expect(mapRelayWater([water({ age_min: null })]).silent).toBe(1);
   });
 
-  it("trend follows the relayed rise rate", () => {
-    expect(mapRelayWater([water({ indicator: { rise_m_h: 0.2 } })]).gauges[0]!.trend).toBe("rising");
-    expect(mapRelayWater([water({ indicator: { rise_m_h: -0.2 } })]).gauges[0]!.trend).toBe("falling");
-    expect(mapRelayWater([water({ indicator: null })]).gauges[0]!.trend).toBe("stable");
+  it("retains the relay rate without assigning an unknown comparison window", () => {
+    const gauge = mapRelayWater([water({ indicator: { rise_m_h: 0.2 } })]).gauges[0];
+    expect(gauge).toMatchObject({ trend: "unknown", reportedTrend: { value: 0.2, unit: "m/h" } });
+    expect(mapRelayWater([water({ indicator: null })]).gauges[0]).toMatchObject({ trend: "unknown", reportedTrend: null });
   });
 });
 

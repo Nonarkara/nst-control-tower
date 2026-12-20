@@ -5,7 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, memo
 import DeckGL from "@deck.gl/react";
 import type { Layer, ControllerProps, Viewport } from "@deck.gl/core";
 import { FlyToInterpolator, LinearInterpolator, AmbientLight, DirectionalLight, LightingEffect } from "@deck.gl/core";
-import { Map as MapLibreMap } from "react-map-gl/maplibre";
+import { Map as MapLibreMap, type MapRef } from "react-map-gl/maplibre";
 import * as maplibregl from "maplibre-gl";
 import mapLibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { hasGoogleKey } from "./lib/googleKey";
@@ -213,6 +213,9 @@ import { CctvDirectory } from "./components/CctvDirectory";
 import { CvGaugePanel } from "./components/CvGaugePanel";
 import { CameraEyes } from "./components/CameraEyes";
 import { frameCityAndWorstGauge } from "./lib/mapFraming";
+import { buildSituationHeadline } from "./lib/situationHeadline";
+import { useLocale } from "./hooks/useLocale";
+import { sectionVisible } from "./lib/railSections";
 import { useGaugeWatch } from "./hooks/useGaugeWatch";
 import { CctvCommandCenter } from "./components/CctvCommandCenter";
 import { RailSection } from "./components/RailSection";
@@ -518,6 +521,25 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
 
   // Live camera mirror — updated synchronously (free, no re-render) on every
   // onViewStateChange so click/flyTo handlers always read the true position.
+  const mapHostRef = useRef<HTMLDivElement>(null);
+  const baseMapRef = useRef<MapRef>(null);
+  useEffect(() => {
+    const host = mapHostRef.current;
+    if (!host) return;
+    let frame = 0;
+    // Deck sizes its overlay from the host. MapLibre also needs to hear about
+    // layout changes that do not fire a window resize, such as a growing alert.
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => baseMapRef.current?.resize());
+    });
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
   const viewStateRef = useRef({ ...NST.defaultView });
   const bucketOf = (zoom: number): 0 | 1 | 2 => (zoom >= 16.5 ? 2 : zoom >= 15.2 ? 1 : 0);
 
@@ -1598,6 +1620,45 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   // Preserve that explicitly labelled model view, but never promote a scenario
   // into current warnings, village priorities or map hazard decisions.
   const currentBasins = useMemo(() => waterBalance.fallbackTier === "live" ? modelBasins : [], [waterBalance.fallbackTier, modelBasins]);
+  const { locale } = useLocale();
+  const waterCameras = useMemo(() => cctv.data.filter(camera => camera.category === "water"), [cctv.data]);
+  const stationReading = useMemo(() => buildSituationHeadline({
+    gauges: currentGauges, basins: currentBasins, cameras: waterCameras,
+    ageMinutes: currentGauges.length ? waterGaugesFeed.ageMinutes : null,
+    tier: waterGaugesFeed.fallbackTier, lang: locale === "th" ? "th" : "en",
+  }), [currentGauges, currentBasins, waterCameras, waterGaugesFeed.ageMinutes, waterGaugesFeed.fallbackTier, locale]);
+  const selectedGauge = stationReading.gauge;
+
+  const locateGauge = (gauge: WaterGauge) => {
+    setEnabledLayers(previous => previous.has("water-gauges") ? previous : new Set([...previous, "water-gauges"]));
+    setMobilePanel("map");
+    flyTo(gauge.lng, gauge.lat, 14);
+    requestAnimationFrame(() => document.getElementById("city-map")?.focus());
+  };
+  const openGaugeBrief = () => {
+    setMobilePanel("brief");
+    requestAnimationFrame(() => document.getElementById("gauge-brief")?.focus());
+  };
+  const focusTemple = () => {
+    if (demoStep != null) {
+      setDemoPlaying(false);
+      setDemoStep(null);
+      demoRestore.current = null;
+      const url = new URL(window.location.href);
+      url.searchParams.delete("demo");
+      window.history.replaceState(null, "", url);
+    }
+    setMobilePanel("map");
+    if (!is3D) {
+      templeFocusRequested.current = true;
+      setViewMode("3D");
+    } else {
+      flyCamera({ longitude: MAHATAT_CENTER.lng, latitude: MAHATAT_CENTER.lat, zoom: 18.2, pitch: 60, bearing: -18, transitionDuration: prefersReducedMotion() ? 0 : 700, transitionInterpolator: new FlyToInterpolator() });
+    }
+    setEnabledLayers(previous => new Set([...previous, "municipality-buildings", "mahatat-3d"]));
+    setSelectedBuilding(null);
+  };
+
   // Who to move first: the provincial flood-risk village register joined with
   // population + district bedridden/homebound/disabled counts
   // (scripts/buildEvacData.py), ranked live against the gauges below.
@@ -1625,20 +1686,22 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     };
   }, []);
   useEffect(() => {
-    if (framedRef.current || mapTouchedRef.current || waterGauges.data.length === 0) return;
+    if (framedRef.current || mapTouchedRef.current || !stationReading.gauge) return;
     framedRef.current = true;
     const base = viewStateRef.current;
-    const px = Math.min(900, Math.max(360, Math.round(window.innerWidth * (isMobile ? 1 : 0.55))));
-    const frame = frameCityAndWorstGauge(waterGauges.data, { lng: base.longitude, lat: base.latitude }, px);
+    const box = mapHostRef.current?.getBoundingClientRect();
+    const px = box ? Math.min(box.width - 120, box.height - 190) : 360;
+    const gauge = stationReading.gauge;
+    const frame = frameCityAndWorstGauge(waterGauges.data, { lng: base.longitude, lat: base.latitude }, px, gauge);
     if (frame) flyTo(frame.lng, frame.lat, frame.zoom);
-  }, [waterGauges.data, flyTo, isMobile]);
+  }, [waterGauges.data, flyTo, stationReading.gauge]);
 
   const evacCoverage = useMemo(
     () => ({
       // null until the feed has answered — 0 must mean "offline", never "not loaded yet".
-      rivers: waterGauges.fallbackTier === "loading" ? null : waterGauges.data.length,
-      rain: waterRain.fallbackTier === "loading" ? null : waterRain.data.length,
-      warnings: ewsStations.fallbackTier === "loading" ? null : ewsCurrent.length,
+      rivers: waterGauges.fallbackTier === "loading" ? null : waterGauges.data.filter(hasRiverReading).length,
+      rain: waterRain.fallbackTier === "loading" ? null : waterRain.data.filter(hasRainReading).length,
+      warnings: ewsStations.fallbackTier === "loading" ? null : ewsCurrent.filter(hasDwrClassification).length,
     }),
     [waterGauges.fallbackTier, waterGauges.data, waterRain.fallbackTier, waterRain.data, ewsStations.fallbackTier, ewsCurrent],
   );
@@ -1982,9 +2045,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     if (enabledLayers.has("civic-points") && civicPoints) out.push(civicPointsLayer(civicPoints, { zoomBucket }) as Layer);
     // Waterways (canals + rivers + drains)
     if (enabledLayers.has("waterways") && waterways) out.push(waterwaysLayer(waterways) as Layer);
-    // Kid-readable flood risk overlay — paints the same waterways as wide
-    // status bands (GREEN / AMBER / RED) with a legend. It replaces the
-    // line-width trick for "how bad", so the operator can read it at a glance.
+    // Unreviewed reaches stay neutral. Current measurements remain on station markers.
     if (enabledLayers.has("flood-risk-overlay") && waterways) {
       out.push(...(floodRiskOverlayLayer(waterways, waterGauges.data) as Layer[]));
     }
@@ -2545,6 +2606,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
         onOpenFloodGuide={useCallback(() => setFloodGuideOpen(true), [])}
         onOpenCctvCommand={openCctvCommandCenter}
         onStartCityFlyover={startCityDemo}
+        onFocusTemple={focusTemple}
         onOpenHeritage3D={useCallback(() => setHeritage3dOpen(true), [])}
         onOpenWhitepaper={useCallback(() => setWhitepaperOpen(true), [])}
         onOpenAtlas={useCallback(() => setAtlasOpen(true), [])}
@@ -2595,21 +2657,29 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             age. First in the rail on every lens so the answer to "is the city
             OK?" is always above the fold. ── */}
         <SituationHeadline
-          gauges={waterGauges.data}
-          basins={currentBasins}
-          cameras={cctv.data.filter((c) => c.category === "water")}
-          ageMinutes={waterGauges.data.length > 0 ? waterGauges.ageMinutes : null}
+          reading={stationReading}
+          source={waterGauges.source}
           tier={waterGauges.fallbackTier}
-          onFocus={(lng, lat) => {
-            if (isMobile) {
-              setMobilePanel("map");
-              requestAnimationFrame(() => document.getElementById("city-map")?.focus());
-            }
-            flyTo(lng, lat, 14);
-          }}
+          onFocus={locateGauge}
           onOpenCamera={(c) => { highlightCamera(c.id); setSelectedCctv(c); }}
-          evac={evacData ? evacSummary : null}
         />
+        {sectionVisible("evacuation", lens) && <div id="village-priorities">
+          <RailSection sectionKey="evacuation" lens={lens} title={locale === "th"
+            ? `ช่วยคนก่อน${evacSummary.getReady ? ` · เตรียมพร้อม ${evacSummary.getReady}` : ""}`
+            : `People First${evacSummary.getReady ? ` · ${evacSummary.getReady} to prepare` : ""}`}>
+            <EvacuationPanel
+              rows={evacRows}
+              summary={evacSummary}
+              loading={evacData == null}
+              years={evacData?.years ?? null}
+              onFocus={(lng, lat) => { setMobilePanel("map"); flyTo(lng, lat, 14.5); requestAnimationFrame(() => document.getElementById("city-map")?.focus()); }}
+              onOpenCamera={(c) => { highlightCamera(c.id); setSelectedCctv(c); }}
+              coverage={evacCoverage}
+              ageMinutes={waterGauges.ageMinutes}
+              fallbackTier={waterGauges.fallbackTier === "loading" ? undefined : waterGauges.fallbackTier}
+            />
+          </RailSection>
+        </div>}
         {/* The freshness rule speaks only when it changed the picture — a
             grey caveat ABOVE the headline was the first thing anyone read. */}
         {waterGaugesFeed.data.length > waterGauges.data.length && (
@@ -2759,19 +2829,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             level, with the nearest water-level camera one click away. */}
         {/* WHO TO MOVE FIRST — villages ranked by live flood signals × people
             who can't move alone (bedridden / homebound elderly). */}
-        <RailSection sectionKey="evacuation" lens={lens} title="People First">
-          <EvacuationPanel
-            rows={evacRows}
-            summary={evacSummary}
-            loading={evacData == null}
-            years={evacData?.years ?? null}
-            onFocus={(lng, lat) => flyTo(lng, lat, 14.5)}
-            onOpenCamera={(c) => { highlightCamera(c.id); setSelectedCctv(c); }}
-            coverage={evacCoverage}
-            ageMinutes={waterGauges.ageMinutes}
-            fallbackTier={waterGauges.fallbackTier === "loading" ? undefined : waterGauges.fallbackTier}
-          />
-        </RailSection>
+
 
         <RailSection sectionKey="level-watch" lens={lens} title="Gauges Near Their Limit">
           <LevelWatchPanel
@@ -3037,7 +3095,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
 
       {/* ── Map center — nothing overlaps this ── */}
       <main id="city-map" tabIndex={-1} aria-label="City map" className={`map-area ${isMobile && demoStep == null ? "map-area--with-reading" : ""}`} aria-hidden={isMobile && mobilePanel !== "map"} inert={isMobile && mobilePanel !== "map"}>
-        <div className="map-host">
+        <div className="map-host" ref={mapHostRef}>
           <div className="sr-only" role="status" aria-live="polite">
             Nakhon Si Thammarat map. {mapViewState.kind === "custom" ? mapViewState.label : `Current lens: ${LENSES.find((l) => l.id === lens)?.label ?? lens}`}.
             {enabledLayers.size} layers are currently enabled. {demoStep != null ? "Use flyover controls to pause, choose a stop, explore a water-level what-if, or restore the previous map." : "Use Clean aerial view to inspect satellite imagery without data overlays."}
@@ -3065,6 +3123,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             deviceProps={{ debugShaders: "never" }}
           >
             <MapLibreMap
+              ref={baseMapRef}
               mapStyle={mapStyle}
               mapLib={maplibregl as unknown as typeof maplibregl}
               attributionControl={false}
@@ -3079,6 +3138,25 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
                   style sources, unlike dynamically-added <Source> overlays). */}
 
             </MapLibreMap>
+            {(({ viewport }: { viewport: Viewport }) => {
+              if (!selectedGauge || demoStep != null || !enabledLayers.has("water-gauges") ||
+                  (isMobile && mobilePanel !== "map")) return null;
+              const [x, y] = viewport.project([selectedGauge.lng, selectedGauge.lat]);
+              if (!Number.isFinite(x) || !Number.isFinite(y) || x < 20 ||
+                  x > viewport.width - 20 || y < 100 || y > viewport.height - 55) return null;
+              const labelHalf = selectedGauge.stationCode ? 45 : 95;
+              const labelOffset = Math.min(viewport.width - labelHalf, Math.max(labelHalf, x)) - x;
+              return <div className="gauge-map-anchor" style={{ left: x, top: y }}>
+                <span className="gauge-map-leader" aria-hidden="true" style={{
+                  width: Math.hypot(labelOffset, 14), transform: `rotate(${Math.atan2(14, labelOffset)}rad)`,
+                }} />
+                <button className="gauge-map-label" type="button" onClick={openGaugeBrief}
+                  aria-label={`${locale === "th" ? "หลักฐานสถานี" : "Station evidence"} ${selectedGauge.name} ${selectedGauge.stationCode ?? ""}`}
+                  style={{ left: labelOffset }}>
+                  {selectedGauge.stationCode || selectedGauge.name}
+                </button>
+              </div>;
+            }) as unknown as ReactNode}
             {/* DeckGL supports render callbacks beside the map. Its child array
                 typing is narrower than the supported callback-array runtime. */}
             {(({ viewport }: { viewport: Viewport }) => {
@@ -3100,13 +3178,6 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
           </DeckGL>
           <BuildingSearch
             buildings={cityBuildings}
-            onTempleFocus={() => {
-              if (demoStep != null) { setDemoPlaying(false); setDemoStep(null); demoRestore.current = null; const url = new URL(window.location.href); url.searchParams.delete("demo"); window.history.replaceState(null, "", url); }
-              if (!is3D) { templeFocusRequested.current = true; setViewMode("3D"); }
-              setEnabledLayers(prev => new Set([...prev, "municipality-buildings", "mahatat-3d"]));
-              setSelectedBuilding(null);
-              if (is3D) flyCamera({ longitude: MAHATAT_CENTER.lng, latitude: MAHATAT_CENTER.lat, zoom: 18.2, pitch: 60, bearing: -18, transitionDuration: 700, transitionInterpolator: new FlyToInterpolator() });
-            }}
             onSelect={(centroid, props) => {
               setSelectedBuilding(props);
               setSelectedCoord([centroid[0], centroid[1]]);
@@ -3185,16 +3256,12 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
           <ChatBox apiBase={API_BASE} />
         </div>
         {isMobile && demoStep == null && mobilePanel === "map" && <SituationHeadline
-          gauges={waterGauges.data} basins={currentBasins}
-          cameras={cctv.data.filter(c => c.category === "water")}
-          ageMinutes={waterGauges.data.length ? waterGauges.ageMinutes : null}
+          reading={stationReading}
+          source={waterGauges.source}
           tier={waterGauges.fallbackTier}
-          onFocus={(lng, lat) => flyTo(lng, lat, 14)}
+          onFocus={locateGauge}
           onOpenCamera={c => { highlightCamera(c.id); setSelectedCctv(c); }}
-          onOpenBrief={() => {
-            setMobilePanel("brief");
-            requestAnimationFrame(() => document.getElementById("rail-left")?.focus());
-          }}
+          onOpenBrief={openGaugeBrief}
         />}
       </main>
 

@@ -45,7 +45,6 @@
 .flood-watch-official { color: var(--ink-2); }
 .flood-watch footer { padding-block: var(--s-4); font-size: var(--text-sm); }
 @media (max-width: 900px) { .flood-watch-layout { grid-template-columns: 1fr; } .flood-watch { padding: var(--s-3); } }
-@media print { .flood-watch { max-width: none; color: #111; background: white; font-size: 10pt; } .flood-watch button, .flood-watch select, .flood-watch-head .flood-watch-actions { display: none; } .flood-watch-layout { display: block; } .flood-watch section { break-inside: avoid; } .flood-watch a { color: inherit; } .flood-watch h1 { font-size: 22pt; } .flood-watch h2 { font-size: 14pt; } .flood-watch small { color: #333; } .flood-watch-table { overflow: visible; } }
 /* Touch: every link and button on the briefing is a 44 px target — this page is
    opened one-handed, outdoors, in the rain. */
 @media (max-width: 900px) {
@@ -60,4 +59,89 @@
 @media print {
   body:has(.flood-watch) { background:#fff; color:#111; }
   .flood-watch { --ink:#111; --ink-2:#333; --warn:#5c4400; --accent:#174a8b; --panel:#fff; --paper:#fff; --line:#ccc; --line-2:#888; }
+}
+
+.flood-watch { max-width: 1260px; }
+.flood-watch-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.flood-watch-head > a { min-height: 44px; align-content: center; }
+.flood-watch-head h1 { margin: 0; justify-self: start; text-wrap: wrap; }
+.flood-watch-head .flood-watch-language { font-size: var(--text-sm); }
+.flood-watch section.flood-watch-decision {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s-6);
+  padding-block: var(--s-4);
+}
+.flood-watch-decision h2 { font-size: var(--text-sm); margin: 0 0 4px; }
+.flood-watch-decision__official { border-inline-start: 1px solid var(--line); padding-inline-start: var(--s-4); }
+.flood-watch-decision__official .flood-watch-status { padding: 0; border: 0; margin: 0 0 var(--s-2); }
+.flood-watch-decision__official .flood-watch-status strong { font-size: var(--text-md); }
+.flood-watch .flood-watch-status--official { padding-inline: var(--s-3); border-block-width: 2px; }
+.flood-watch-focal, .flood-watch-historical { display: grid; gap: 4px; margin-block: 0 var(--s-2); }
+.flood-watch-focal p, .flood-watch-historical p { margin: 0; }
+.flood-watch-distance { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-2); }
+.flood-watch-distance b { font-size: clamp(36px, 5vw, 58px); line-height: 1.13; letter-spacing: -.045em; }
+.flood-watch-station { font-size: var(--text-lg); font-weight: 650; line-height: 1.35; }
+.flood-watch-clock { font-size: var(--text-sm); color: var(--ink-2); }
+.flood-watch .flood-watch-decision a.flood-watch-verify {
+  display: inline-flex;
+  box-sizing: border-box;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s-4);
+  padding: 8px 12px;
+  min-height: 44px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 650;
+  text-decoration: none;
+}
+.flood-watch-verify:hover { text-decoration: underline; }
+.flood-watch-utilities {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 4px var(--s-4);
+  margin-block: var(--s-2);
+}
+.flood-watch-source-detail { flex: 1 1 auto; min-width: 0; }
+.flood-watch-source-detail[open] { flex-basis: 100%; }
+.flood-watch-unit { white-space: nowrap; }
+.flood-watch-source-detail summary { cursor: pointer; min-height: 44px; align-content: center; font-size: var(--text-sm); }
+.flood-watch-utilities .flood-watch-actions { gap: var(--s-1); }
+.flood-watch-utilities .flood-watch-actions button { font-size: var(--text-sm); }
+.flood-watch-table-note { font-size: var(--text-sm); color: var(--ink-2); }
+.flood-watch th, .flood-watch td { overflow-wrap: anywhere; }
+.flood-watch-table td { min-width: 4ch; }
+#duty-actions { scroll-margin-top: 16px; }
+#duty-actions:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@media (max-width: 680px) {
+  .flood-watch-head h1 { justify-self: center; font-size: var(--text-md); }
+  .flood-watch section.flood-watch-decision { grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
+  .flood-watch-decision__official { border-inline-start: 0; border-top: 1px solid var(--line); padding: var(--s-3) 0 0; }
+  .flood-watch .flood-watch-decision a.flood-watch-verify { width: 100%; }
+  .flood-watch-utilities .flood-watch-actions { align-self: start; }
+  .flood-watch th, .flood-watch td { padding: var(--s-1); }
+  .flood-watch-table th a { padding-block: 12px; min-height: 44px; }
+}
+
+@media print {
+  .flood-watch { max-width: none; font-size: 10pt; }
+  .flood-watch-head { display: block; }
+  .flood-watch-layout { display: block; }
+  .flood-watch-table { overflow: visible; }
+  .flood-watch button, .flood-watch select { display: none; }
+  .flood-watch-head > a, .flood-watch-head button, .flood-watch-utilities { display: none; }
+  .flood-watch section { break-inside: auto; }
+  .flood-watch section.flood-watch-decision { display: block; break-inside: avoid; }
+  .flood-watch-decision__official { border: 0; padding: 0; margin-top: 8pt; }
+  .flood-watch .flood-watch-decision a.flood-watch-verify { border: 0; background: none; color: #111; padding: 0; min-height: 0; }
+  .flood-watch h1, .flood-watch h2, .flood-watch h3 { break-after: avoid; }
+  .flood-watch thead { display: table-header-group; }
+  .flood-watch tr { break-inside: avoid; }
+  .flood-watch th a, .flood-watch td a { padding: 0; min-height: 0; }
 }

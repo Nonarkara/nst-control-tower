@@ -65,6 +65,7 @@ const TREND_ARROW: Record<WaterGauge["trend"], string> = {
   rising: "↑",
   falling: "↓",
   stable: "—",
+  unknown: "·",
 };
 
 const GAUGE_PREVIEW = 5;

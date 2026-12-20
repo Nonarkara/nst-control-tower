@@ -16,6 +16,7 @@ const TerminalDashboard = lazy(() =>
 // Its own lazy chunk so the map bundle never carries it.
 const DataWorkbenchPage = lazy(() => import("./components/data/DataWorkbenchPage"));
 
+const FloodMapPage = lazy(() => import("./components/FloodMapPage"));
 const FloodWatchPage = lazy(() => import("./components/FloodWatchPage"));
 // The mayor's desk — this morning's situation, warnings and news in one
 // screen. Its own lazy chunk, like every full surface here.
@@ -91,6 +92,13 @@ export function Root() {
           <MayorDesk />
         </Suspense>
       </LocaleProvider>
+    );
+  }
+  if (/^\/flood-map(\/|$)/.test(window.location.pathname)) {
+    return (
+      <Suspense fallback={<RouteFallback place="แผนที่เฝ้าระวังน้ำท่วม" what="กำลังเปิดแผนที่…" backHref="/flood-ops" backLabel="← เฝ้าระวังน้ำท่วม" />}>
+        <FloodMapPage />
+      </Suspense>
     );
   }
   if (/^\/flood-ops(\/|$)/.test(window.location.pathname)) {

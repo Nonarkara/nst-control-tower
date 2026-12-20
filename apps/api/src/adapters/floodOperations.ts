@@ -1,8 +1,7 @@
-import { hasRainReading, hasRiverReading, isCurrentObservation, type FloodOperations, type NormalizedFeed, type RainWindPoint } from "@nst/shared";
-import { cachedWithStale } from "../lib/cache.js";
+import { type FloodOperations, type NormalizedFeed, type RainWindPoint, type RainfallStation, type WaterGauge } from "@nst/shared";
+import { cachedWithStale, finishBackgroundWork } from "../lib/cache.js";
 import { fetchJsonOrThrow } from "./common.js";
-import { fetchRelay, relaySnapshotMeta, mapRelayWater, mapRelayRain } from "./floodDashRelay.js";
-import { fetchDirectRainfall, fetchDirectWaterGauges } from "./thaiwater.js";
+import { fetchRainfall, fetchWaterGauges } from "./thaiwater.js";
 import { fetchNstCctv } from "./cctvNst.js";
 import { fetchFloodContext } from "./floodContext.js";
 
@@ -34,10 +33,41 @@ export async function withinOperationsDeadline<T>(work: Promise<T>, timeoutMs = 
  * future hours are summed. Missing values never become zero rain. */
 export function summarizeRainWind(raw: HourlyWeather, now: number): Omit<RainWindPoint, "key" | "nameTh" | "lat" | "lng"> {
   const h = raw.hourly;
-  const hours = (h?.time ?? []).map((t, i) => ({ at: new Date(t * 1000).toISOString(), rainMm: finite(h?.precipitation?.[i]) && h!.precipitation![i]! >= 0 ? h!.precipitation![i] : null, windFromDeg: finite(h?.wind_direction_10m?.[i]) ? h!.wind_direction_10m![i] : null, windKmh: finite(h?.wind_speed_10m?.[i]) ? h!.wind_speed_10m![i] : null })).filter(p => Date.parse(p.at) >= now && Date.parse(p.at) < now + 24 * 3600_000).slice(0, 24);
-  const sum = (n: number) => hours.length >= n && hours.slice(0, n).every(p => p.rainMm != null) ? Math.round(hours.slice(0, n).reduce((s, p) => s + p.rainMm!, 0) * 10) / 10 : null;
+  const hourSeconds = 3600;
+  const windowStart = Math.ceil(now / (hourSeconds * 1000)) * hourSeconds;
+  // Open-Meteo timestamps the preceding hour's precipitation sum at its end.
+  const firstHour = windowStart + hourSeconds;
+  const byTime = new Map<number, number | null>();
+  (h?.time ?? []).forEach((stamp, index) => {
+    if (!Number.isInteger(stamp) || stamp < firstHour || stamp >= firstHour + 24 * hourSeconds || stamp % hourSeconds !== 0) return;
+    // Duplicate times make the slot ambiguous, even when both rows agree.
+    byTime.set(stamp, byTime.has(stamp) ? null : index);
+  });
+  const slots = Array.from({ length: 24 }, (_, slot) => {
+    const stamp = firstHour + slot * hourSeconds;
+    const index = byTime.get(stamp);
+    if (index == null) return null;
+    const rain = h?.precipitation?.[index];
+    const direction = h?.wind_direction_10m?.[index];
+    const speed = h?.wind_speed_10m?.[index];
+    return {
+      at: new Date(stamp * 1000).toISOString(),
+      rainMm: finite(rain) && rain >= 0 ? rain : null,
+      windFromDeg: finite(direction) && direction >= 0 && direction <= 360 ? direction : null,
+      windKmh: finite(speed) && speed >= 0 ? speed : null,
+    };
+  });
+  const hours = slots.filter(hour => hour != null);
+  const sum = (n: number) => {
+    let total = 0;
+    for (const hour of slots.slice(0, n)) {
+      if (hour?.rainMm == null) return null;
+      total += hour.rainMm;
+    }
+    return Math.round(total * 10) / 10;
+  };
   const peak = hours.filter(p => p.rainMm != null).sort((a, b) => b.rainMm! - a.rainMm!)[0];
-  return { hours, rain6hMm: sum(6), rain12hMm: sum(12), rain24hMm: sum(24), peakHourMm: peak?.rainMm ?? null, peakAt: peak?.at ?? null, windFromDeg: hours[0]?.windFromDeg ?? null, windKmh: hours[0]?.windKmh ?? null };
+  return { hours, rainWindowStartsAt: new Date(windowStart * 1000).toISOString(), rain6hMm: sum(6), rain12hMm: sum(12), rain24hMm: sum(24), peakHourMm: peak?.rainMm ?? null, peakAt: peak?.at ?? null, windFromDeg: slots[0]?.windFromDeg ?? null, windKmh: slots[0]?.windKmh ?? null };
 }
 
 export async function fetchFloodWeather(): Promise<{ points: RainWindPoint[]; fetchedAt: string }> {
@@ -45,7 +75,8 @@ export async function fetchFloodWeather(): Promise<{ points: RainWindPoint[]; fe
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${RAIN_TRANSECT.map(p => p.lat).join(",")}&longitude=${RAIN_TRANSECT.map(p => p.lng).join(",")}&hourly=precipitation,wind_speed_10m,wind_direction_10m&forecast_days=3&timeformat=unixtime&timezone=UTC`;
     const result = await fetchJsonOrThrow<HourlyWeather[]>(url, undefined, 12_000);
     if (!Array.isArray(result) || result.length !== RAIN_TRANSECT.length) throw new Error("Incomplete forecast transect");
-    return { points: result.map((r, i) => ({ ...RAIN_TRANSECT[i], ...summarizeRainWind(r, Date.now()) })), fetchedAt: new Date().toISOString() };
+    const now = Date.now();
+    return { points: result.map((r, i) => ({ ...RAIN_TRANSECT[i], ...summarizeRainWind(r, now) })), fetchedAt: new Date(now).toISOString() };
   }, 1800, true);
 }
 async function fetchTide(): Promise<FloodOperations["tide"]> {
@@ -62,68 +93,61 @@ async function fetchTide(): Promise<FloodOperations["tide"]> {
   }, 1800, true);
 }
 
-/** Critical observations are shared independently of optional context/cameras. */
-export async function fetchFloodObservations() {
-  // Leave time for the three-second direct HII contingency within the briefing budget.
-  const relay = await fetchRelay(15_000).catch((error: unknown) => {
-    console.warn("Flood briefing relay unavailable", String(error));
-    return null;
-  });
-  if (!relay) {
-    const [water, rain] = await Promise.all([fetchDirectWaterGauges(), fetchDirectRainfall()]);
-    return { water, rain };
+async function readObservation<T>(work: Promise<NormalizedFeed<T>>, source: string): Promise<NormalizedFeed<T>> {
+  try {
+    return await withinOperationsDeadline(work, 20_000);
+  } catch {
+    // A cold relay can complete after the page budget. Let it warm the shared cache.
+    await finishBackgroundWork(work.catch(() => {}), false);
+    return { features: [], meta: { source, fetchedAt: new Date().toISOString(), ageMinutes: 0,
+      fallbackTier: "unavailable", note: "Observation feed exceeded its deadline or failed. Retries automatically." } };
   }
-  const { gauges } = mapRelayWater(relay.water);
-  const { stations } = mapRelayRain(relay.rain);
-  const excludedWater = relay.water.length - gauges.length;
-  const excludedRain = relay.rain.length - stations.length;
-  const meta = { source: "HII via FloodDash", ...relaySnapshotMeta(relay), note: "Observation times are retained per station; FloodDash relays HII readings" };
-  const relayFeeds = {
-    water: { features: gauges, meta: { ...meta, excludedStationCount: excludedWater, note: excludedWater ? `${meta.note} · ${excludedWater} station(s) excluded; conditions unconfirmed` : meta.note, fallbackTier: gauges.length ? meta.fallbackTier : "unavailable" as const } },
-    rain: { features: stations, meta: { ...meta, excludedStationCount: excludedRain, note: excludedRain ? `${meta.note} · ${excludedRain} station(s) excluded; conditions unconfirmed` : meta.note, fallbackTier: stations.length ? meta.fallbackTier : "unavailable" as const } },
-  };
-  const now = Date.now();
+}
+
+/** Share the map's adapters and cache. Bound each feed so a slow sibling
+ * cannot discard completed observations from the briefing. */
+export async function fetchFloodObservations() {
   const [water, rain] = await Promise.all([
-    gauges.some(row => isCurrentObservation(row.observedAt, now) && hasRiverReading(row))
-      ? relayFeeds.water : fetchDirectWaterGauges(),
-    stations.some(row => isCurrentObservation(row.observedAt, now) && hasRainReading(row))
-      ? relayFeeds.rain : fetchDirectRainfall(),
+    readObservation<WaterGauge>(fetchWaterGauges(), "thaiwater-waterlevel"),
+    readObservation<RainfallStation>(fetchRainfall(), "thaiwater-rain"),
   ]);
-  return {
-    water: water.meta.fallbackTier === "unavailable" && gauges.length
-      ? { ...relayFeeds.water, meta: { ...relayFeeds.water.meta, fallbackTier: "cache" as const } } : water,
-    rain: rain.meta.fallbackTier === "unavailable" && stations.length
-      ? { ...relayFeeds.rain, meta: { ...relayFeeds.rain.meta, fallbackTier: "cache" as const } } : rain,
-  };
+  return { water, rain };
 }
 
 export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperations>> {
-  return cachedWithStale("flood-operations", 60, async () => {
-    // One existing province relay supplies both observations. HII's direct
-    // endpoint is blocked from Worker egress; avoid two failed direct requests
-    // followed by duplicate relay reads. Keep initial fan-out within Workers'
-    // six outgoing connections (relay + forecast + tide + three context reads).
-    const observedWork = withinOperationsDeadline(fetchFloodObservations(), 22_000);
+  const observationsWork = fetchFloodObservations();
+  const contextWork = cachedWithStale("flood-operations-context", 60, async () => {
     const weatherWork = withinOperationsDeadline(fetchFloodWeather());
     const tideWork = withinOperationsDeadline(fetchTide());
-    const cameraWork = withinOperationsDeadline(Promise.allSettled([observedWork, weatherWork, tideWork]).then(() => fetchNstCctv()));
-    const [observations, weather, tide, context, cameras] = await Promise.allSettled([
-      observedWork, weatherWork, tideWork, withinOperationsDeadline(fetchFloodContext()), cameraWork,
+    const cameraWork = withinOperationsDeadline(Promise.allSettled([observationsWork, weatherWork, tideWork]).then(() => fetchNstCctv()));
+    // Context fans out to three providers. Start it after the critical
+    // observations so this optional work cannot compete for their connections.
+    const relayContextWork = withinOperationsDeadline(observationsWork.then(() => fetchFloodContext()));
+    const [weather, tide, context, cameras] = await Promise.allSettled([
+      weatherWork, tideWork, relayContextWork, cameraWork,
     ]);
-    const unavailable = (source: string) => ({ source, fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "unavailable" as const });
     const gaps: string[] = [];
     const result = <T>(r: PromiseSettledResult<T>, name: string): T | null => { if (r.status === "fulfilled") return r.value; gaps.push(name); return null; };
-    const observed = result(observations, "HII observations unavailable or exceeded their deadline");
-    const w = observed?.water; const r = observed?.rain;
     const f = result(weather, "Hourly rain/wind model unavailable"); const t = result(tide, "Coastal model unavailable");
     const c = result(context, "FloodDash context unavailable"); const cams = result(cameras, "Municipal camera inventory unavailable")?.features.filter(c => c.category === "water") ?? [];
-    if (!w?.features.length) gaps.push("No usable river-gauge observations");
-    if (!r?.features.length) gaps.push("No usable rain-gauge observations");
-    if (w?.meta.fallbackTier === "cache" || r?.meta.fallbackTier === "cache") gaps.push("HII observations from last-good cache; source refresh pending or unavailable — verify station timestamps");
-    if (w?.meta.excludedStationCount) gaps.push(`${w.meta.excludedStationCount} river station(s) excluded; conditions unconfirmed`);
-    if (r?.meta.excludedStationCount) gaps.push(`${r.meta.excludedStationCount} rain station(s) excluded; conditions unconfirmed`);
-    const now = new Date().toISOString();
-    const feature: FloodOperations = { generatedAt: now, gauges: w?.features ?? [], rain: r?.features ?? [], waterMeta: w?.meta ?? unavailable("thaiwater"), rainMeta: r?.meta ?? unavailable("thaiwater"), weather: f?.points ?? [], weatherFetchedAt: f?.fetchedAt ?? null, tide: t, context: c ?? { fetchedAt: now, wetness: null, rainTrend: null, tmd: null, errors: ["FloodDash context unavailable"] }, cameraCounts: { total: cams.length, online: cams.filter(c => c.status === "online").length, unknown: cams.filter(c => c.status !== "online" && c.status !== "offline").length }, gaps: [...gaps, ...(c?.errors ?? [])] };
-    return { features: [feature], meta: { source: "HII and FloodDash observations; TMD via FloodDash; Open-Meteo models", fetchedAt: now, ageMinutes: 0, fallbackTier: "scenario", note: "Operational synthesis, not an official warning or calibrated inundation prediction" } };
+    return {
+      weather: f?.points ?? [], weatherFetchedAt: f?.fetchedAt ?? null, tide: t,
+      context: c ?? { fetchedAt: new Date().toISOString(), wetness: null, rainTrend: null, tmd: null, errors: ["FloodDash context unavailable"] },
+      cameraCounts: { total: cams.length, online: cams.filter(c => c.status === "online").length, unknown: cams.filter(c => c.status !== "online" && c.status !== "offline").length },
+      gaps: [...gaps, ...(c?.errors ?? [])],
+    };
   }, 600, true);
+  const [{water: w, rain: r}, context] = await Promise.all([observationsWork, contextWork]);
+  const gaps = [...context.gaps];
+  if (!w.features.length) gaps.push("No usable river-gauge observations");
+  if (!r.features.length) gaps.push("No usable rain-gauge observations");
+  if (w.meta.fallbackTier === "cache" || r.meta.fallbackTier === "cache") gaps.push("HII observations from last-good cache; source refresh pending or unavailable — verify station timestamps");
+  if (w.meta.excludedStationCount) gaps.push(`${w.meta.excludedStationCount} river station(s) excluded; conditions unconfirmed`);
+  if (r.meta.excludedStationCount) gaps.push(`${r.meta.excludedStationCount} rain station(s) excluded; conditions unconfirmed`);
+  const now = new Date().toISOString();
+  const feature: FloodOperations = {
+    ...context, generatedAt: now, gauges: w.features, rain: r.features, waterMeta: w.meta, rainMeta: r.meta, gaps,
+  };
+  return { features: [feature], meta: { source: "HII via ThaiWater or FloodDash; TMD via FloodDash; Open-Meteo models",
+    fetchedAt: now, ageMinutes: 0, fallbackTier: "scenario", note: "Operational synthesis, not an official warning or calibrated inundation prediction" } };
 }

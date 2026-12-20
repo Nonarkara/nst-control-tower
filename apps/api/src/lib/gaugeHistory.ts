@@ -1,3 +1,5 @@
+import { isCurrentObservation, type WaterGauge } from "@nst/shared";
+
 /**
  * In-memory ring of recent water-level samples per gauge, fed by each
  * successful ThaiWater poll, so the water-balance ledger can compute observed
@@ -45,6 +47,28 @@ export function riseRatePerHour(id: string, nowMs: number = Date.now()): number 
   const spanMs = latest.t - oldest.t;
   if (spanMs < MIN_SPAN_MS) return null;
   return ((latest.levelMsl - oldest.levelMsl) / spanMs) * 3600_000;
+}
+
+/**
+ * Compare timestamped samples only. Scope the history to the reporting source
+ * and physical station so a failover never splices incompatible comparisons.
+ */
+export function observeGaugeTrend(gauge: WaterGauge, source: "thaiwater" | "flooddash", now = Date.now()): void {
+  if (!isCurrentObservation(gauge.observedAt, now) || gauge.levelMsl == null || !Number.isFinite(gauge.levelMsl)) return;
+  const code = gauge.stationCode?.trim().toUpperCase() || gauge.id;
+  const key = `trend:${source}:${code}:${gauge.lat.toFixed(4)}:${gauge.lng.toFixed(4)}`;
+  const time = Date.parse(gauge.observedAt);
+  const previous = (rings.get(key) ?? []).reduce<GaugeSample | undefined>((best, sample) => {
+    if (time - sample.t < 10 * 60_000 || !isCurrentObservation(new Date(sample.t).toISOString(), time)) return best;
+    return !best || sample.t > best.t ? sample : best;
+  }, undefined);
+  if (previous) {
+    const difference = Math.round((gauge.levelMsl - previous.levelMsl) * 1000) / 1000;
+    gauge.trend = difference > 0.01 ? "rising" : difference < -0.01 ? "falling" : "stable";
+    gauge.levelPrev = previous.levelMsl;
+    gauge.trendComparedAt = new Date(previous.t).toISOString();
+  }
+  recordGaugeSample(key, gauge.observedAt, gauge.levelMsl);
 }
 
 /** Test hook — clears all rings. */

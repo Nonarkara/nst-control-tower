@@ -19,7 +19,7 @@ const STATES = {
 export type FloodSources = Record<FloodSource, FloodSourceCoverage>;
 
 export function FloodSourceLine({ source, coverage, now, thai = false, details = false, includeLabel = true }:
-  { source: FloodSource; coverage: FloodSourceCoverage; now: number; thai?: boolean; details?: boolean; includeLabel?: boolean }) {
+  { source: FloodSource; coverage: FloodSourceCoverage; now: number; thai?: boolean; details?: boolean | "unavailable"; includeLabel?: boolean }) {
   const lang = thai ? 1 : 0;
   const { state, usable, total, oldestMinutes } = floodSourceStatus(coverage, now);
   const showCoverage = total > 0 && state !== "simulated" && state !== "unavailable";
@@ -28,12 +28,12 @@ export function FloodSourceLine({ source, coverage, now, thai = false, details =
     <span>{STATES[state][lang]}</span>
     {showCoverage && <span> · {usable}/{total} {thai ? "สถานีมีข้อมูลใช้ได้ใน 2 ชม." : "stations with usable data within 2 h"}</span>}
     {showCoverage && oldestMinutes != null && <span> · {thai ? `เก่าสุด ${oldestMinutes} นาที` : `oldest ${oldestMinutes} min`}</span>}
-    {details && coverage.note && <small className="flood-source-note">{coverage.note}</small>}
+    {(details === true || (details === "unavailable" && state === "unavailable")) && coverage.note && <small className="flood-source-note">{coverage.note}</small>}
   </div>;
 }
 
 export function FloodSourceDetails({ sources, now, thai = false, details = false }:
-  { sources: FloodSources; now: number; thai?: boolean; details?: boolean }) {
+  { sources: FloodSources; now: number; thai?: boolean; details?: boolean | "unavailable" }) {
   return <section className="flood-sources" aria-label={thai ? "แหล่งข้อมูลน้ำท่วม" : "Flood data sources"}>
     {(Object.keys(LABELS) as FloodSource[]).map(source => (
       <FloodSourceLine key={source} source={source} coverage={sources[source]} now={now} thai={thai} details={details} />

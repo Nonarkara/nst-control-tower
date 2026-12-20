@@ -38,13 +38,29 @@ export function SourceLedger({ index, domain, onOpen }: Props) {
 
   return (
     <div className="dwb-ledger">
-      <p className="note">
-        ทุกชุดข้อมูลที่ค้นพบ และผลการอ่านไฟล์ทุกไฟล์ · Every dataset found and the outcome for each of its{" "}
-        {fmtInt(index.stats.resources)} files. ชุดข้อมูลระดับประเทศแยกไฟล์รายจังหวัด — เราอ่านเฉพาะไฟล์นครศรีธรรมราช
-        ส่วน {fmtInt(index.stats.outOfScope)} ไฟล์ของจังหวัดอื่นยังแสดงไว้ · National datasets split by province: only the
-        นครศรีธรรมราช file is read; the other provinces' files stay listed.
-      </p>
       <div className="dwb-controls">
+        <label className="field dwb-search">
+          <span className="field__label">ค้นหา / Search</span>
+          <input
+            className="field__input"
+            type="search"
+            value={query}
+            placeholder="ชื่อชุดข้อมูล / Dataset title"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(PAGE);
+            }}
+          />
+        </label>
+        <label className="dwb-filter-menu">
+          สถานะไฟล์ / File status
+          <select className="field__input" value={status} onChange={event => {
+            setStatus(event.target.value as ResourceStatus | "all");
+            setLimit(PAGE);
+          }}>
+            {STATUS_ORDER.map(key => <option key={key} value={key}>{key === "all" ? "ทั้งหมด / All" : `${STATUS_LABEL[key].th} / ${STATUS_LABEL[key].en}`} ({key === "all" ? index.stats.resources : byStatus[key] ?? 0})</option>)}
+          </select>
+        </label>
         <div className="chip-row" role="group" aria-label="สถานะไฟล์ / File status">
           {STATUS_ORDER.map((s) => (
             <button
@@ -63,24 +79,19 @@ export function SourceLedger({ index, domain, onOpen }: Props) {
             </button>
           ))}
         </div>
-        <label className="field dwb-search">
-          <span className="field__label">ค้นหา / Search</span>
-          <input
-            className="field__input"
-            type="search"
-            value={query}
-            placeholder="ชื่อชุดข้อมูล หน่วยงาน หรือชื่อไฟล์ · title, publisher, file"
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setLimit(PAGE);
-            }}
-          />
-        </label>
       </div>
       <p className="note" aria-live="polite">
         {fmtInt(shown.length)} ชุดข้อมูล · datasets
       </p>
 
+      <details className="dwb-ledger-scope"><summary>ขอบเขตทะเบียน / Ledger scope</summary>
+      <p className="note">
+        ทุกชุดข้อมูลที่ค้นพบ และผลการอ่านไฟล์ทุกไฟล์ · Every dataset found and the outcome for each of its{" "}
+        {fmtInt(index.stats.resources)} files. ชุดข้อมูลระดับประเทศแยกไฟล์รายจังหวัด — เราอ่านเฉพาะไฟล์นครศรีธรรมราช
+        ส่วน {fmtInt(index.stats.outOfScope)} ไฟล์ของจังหวัดอื่นยังแสดงไว้ · National datasets split by province: only the
+        นครศรีธรรมราช file is read; the other provinces' files stay listed.
+      </p>
+      </details>
       <ol className="dwb-ledger-list">
         {shown.slice(0, limit).map((d) => (
           <li key={d.id} className="dwb-ledger-item">
