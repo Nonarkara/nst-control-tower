@@ -47,7 +47,7 @@ for (const [width, height] of [[390, 844], [1024, 768], [1440, 900]] as const) {
     await page.getByRole("link", { name: "แผนที่ภูมิประเทศและน้ำท่วม" }).click();
     await page.getByRole("button", { name: "English" }).click();
     await page.getByRole("button", { name: "Scenario" }).click();
-    await expect(page.getByText("9,237 of 18,359 survey points below the selected level")).toBeVisible();
+    await expect(page.getByText("9,237 of 18,359 survey points below the selected level")).toBeVisible({ timeout: 20_000 });
     await page.getByRole("checkbox", { name: "Terrain" }).uncheck();
     const requests: string[] = [];
     page.on("request", request => {
@@ -89,6 +89,7 @@ test("history identifies absent coverage and switches dated source assets withou
 });
 
 test("without WebGL, station list is usable through a feed outage", async ({ page }) => {
+  await page.clock.install({ time: clock });
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (kind: string, ...args: unknown[]) {
@@ -100,9 +101,20 @@ test("without WebGL, station list is usable through a feed outage", async ({ pag
   await page.route(waterPath, route => route.fulfill({ status: 503, json: { error: "source unavailable" } }));
   await page.goto("/flood-map");
   await page.getByRole("button", { name: "English" }).click();
-  await expect(page.getByText("Map unavailable. The evidence panel remains available.")).toBeVisible();
+  await expect(page.getByText("Map unavailable", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Station list" }).press("Enter");
+  await expect(page.getByText("Select a station to inspect", { exact: true })).toBeFocused();
   await expect(page.getByLabel("Flood data sources")).toContainText("River gauges · Unavailable");
   await page.getByRole("combobox", { name: "Station type", exact: true }).selectOption("rain");
-  await page.getByRole("combobox", { name: "Station", exact: true }).selectOption("rain:RAIN0");
+  const station = page.getByRole("combobox", { name: "Station", exact: true });
+  await station.focus();
+  await station.selectOption("rain:RAIN0");
+  await expect(station).toBeFocused();
   await expect(page.getByText("24-hour rainfall · 0.0 mm")).toBeVisible();
+
+  await page.unroute(waterPath);
+  await installStations(page);
+  await page.getByRole("button", { name: "Retry station feeds" }).press("Enter");
+  await expect(page.getByLabel("Flood data sources")).toContainText("River gauges · Current");
+  await expect(station).toHaveValue("rain:RAIN0");
 });

@@ -34,7 +34,6 @@ import {
   buildScenarioIndex,
   floodScenarioStats,
 } from "../lib/floodScenario";
-import { SEASONAL_FLOOD_RISK, SEASONAL_RISK_SOURCE } from "../data/seasonalFloodRisk";
 import { rainStatus } from "../lib/water";
 import { STATUS, type StatusLevel } from "../lib/status";
 
@@ -101,17 +100,7 @@ interface Props {
   modelSuggestedM?: number | null;
 }
 
-const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
-const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/** Seasonal risk class (0 none · 1 low 1–3 · 2 medium 4–8 · 3 high 9+ floods / 17 y)
- *  → status, with the class count as its text equivalent. */
-const RISK_CLASS: { level: StatusLevel | null; label: string }[] = [
-  { level: null, label: "0" },
-  { level: "watch", label: "1–3" },
-  { level: "warning", label: "4–8" },
-  { level: "critical", label: "9+" },
-];
 
 const BKK_TZ = "Asia/Bangkok";
 
@@ -182,7 +171,6 @@ export function FloodCommand({
     [index, marks, scenarioLevel],
   );
 
-  const currentMonth = new Date().getMonth(); // 0-based, matches risk[] index
   const age = wrfOutlook[0] ? runAge(wrfOutlook[0].runId, locale) : null;
   const today = bangkokToday();
   const impactLevel: StatusLevel | null = stats
@@ -367,68 +355,9 @@ export function FloodCommand({
         )}
       </div>
 
-      {/* ── 3 · Seasonal risk calendar ────────────────────────────────── */}
       <div className="flood-section">
         <p className="flood-label">{t(STR.seasonalEyebrow)}</p>
-        <div className="flood-table-wrap">
-          <table className="flood-cmd-calendar">
-            <caption className="visually-hidden">{t(STR.calendarCaption)}</caption>
-            <thead>
-              <tr>
-                <th scope="col" className="flood-cmd-cal-name"><span className="visually-hidden">{t(STR.tambon)}</span></th>
-                {MONTHS.map((m, i) => (
-                  <th key={i} scope="col" className={i === currentMonth ? "is-now" : undefined}>
-                    <span aria-hidden="true">{m}</span>
-                    <span className="visually-hidden">{MONTHS_LONG[i]}</span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {/* `tb` (tambon), NOT `t` — the translator `t` from useLocale is in scope. */}
-              {SEASONAL_FLOOD_RISK.map((tb) => (
-                <tr
-                  key={tb.geocode}
-                  title={t({
-                    en: `${tb.en} · worst month flooded ${tb.peakFloods17y}× in 17 years`,
-                    th: `${tb.th} · เดือนเลวร้ายที่สุดที่ท่วม ${tb.peakFloods17y} ครั้งใน 17 ปี`,
-                  })}
-                >
-                  <th scope="row" className="flood-cmd-cal-name">
-                    {locale === "th" ? <span lang="th">{tb.th}</span> : tb.en}
-                  </th>
-                  {tb.risk.map((r, i) => {
-                    const cls = RISK_CLASS[r] ?? RISK_CLASS[0];
-                    return (
-                      <td
-                        key={i}
-                        className={`flood-cmd-cal-cell${i === currentMonth ? " is-now" : ""}`}
-                        style={cls.level ? { background: STATUS[cls.level].color } : undefined}
-                      >
-                        <span className="visually-hidden">{cls.label}</span>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <ul className="flood-legend" aria-label={t(STR.calendarAria)}>
-          <li><span className="swatch flood-cmd-swatch--none" aria-hidden="true" /> 0</li>
-          {RISK_CLASS.slice(1).map((c) => (
-            <li key={c.label}>
-              <span className="swatch" aria-hidden="true" style={{ background: STATUS[c.level!].color }} />
-              {c.label === "9+" ? t(STR.legend9plus) : c.label}
-            </li>
-          ))}
-        </ul>
-        <p className="flood-meta">
-          {t({
-            en: SEASONAL_RISK_SOURCE,
-            th: "hii.or.th พื้นที่เสี่ยงน้ำท่วม · บันทึกดาวเทียม GISTDA 2548–2564",
-          })}
-        </p>
+        <a href="/flood-map?history=seasonal">{t({ th: "ดูข้อมูลรายเดือนตามตำบล", en: "View monthly records by tambon" })} →</a>
       </div>
 
       {/* ── Honesty footer ────────────────────────────────────────────── */}

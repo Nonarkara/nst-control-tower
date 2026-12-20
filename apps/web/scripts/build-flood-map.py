@@ -11,7 +11,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from osgeo import gdal
+import numpy as np
+from osgeo import gdal, ogr
 
 BOUNDS = (99.62, 8.19, 100.23, 8.83)
 SECTIONS = {
@@ -46,6 +47,52 @@ def profiles(dem):
         sections[area] = points
     return sections
 
+def contour_labels(contour_path):
+    """Pick sparse overview labels on actual index contour vertices."""
+    anchors = [(1000, 99.748, 8.496), (500, 99.785, 8.46),
+               (200, 99.830, 8.51), (100, 99.854, 8.412)]
+    source = ogr.Open(str(contour_path))
+    layer = source.GetLayerByName("contours")
+    labels = []
+    for elevation, lng, lat in anchors:
+        layer.SetAttributeFilter(f"elev = {elevation}")
+        layer.SetSpatialFilterRect(lng - .045, lat - .045, lng + .045, lat + .045)
+        vertices = (point for feature in layer for point in feature.GetGeometryRef().GetPoints())
+        point = min(vertices, default=None, key=lambda pt: math.hypot(pt[0] - lng, pt[1] - lat))
+        if point is not None:
+            labels.append({"type": "Feature", "properties": {"elev": elevation},
+                           "geometry": {"type": "Point", "coordinates": [round(point[0], 6), round(point[1], 6)]}})
+    return {"type": "FeatureCollection", "features": labels}
+
+
+def render_relief(dem_path, shade_path, output):
+    """Tint elevations and soften the pilot's outer edge above street context."""
+    dem = gdal.Open(str(dem_path))
+    band = dem.GetRasterBand(1)
+    heights = band.ReadAsArray()
+    shade = gdal.Open(str(shade_path)).ReadAsArray().astype("float32") / 255
+    stops = [0, 20, 100, 300, 750, 1400, 2000]
+    colours = [(248, 245, 227), (239, 239, 218), (220, 232, 204),
+               (193, 215, 181), (151, 190, 151), (136, 170, 140), (151, 162, 132)]
+    ramp = np.asarray(colours)
+    light = (shade - 0.70) * 100
+    rows, cols = heights.shape
+    x, y = np.arange(cols), np.arange(rows)
+    # About 3.5 km. This only changes the rendering alpha, never contours or heights.
+    edge = np.minimum(np.minimum(x, x[::-1])[None, :], np.minimum(y, y[::-1])[:, None])
+    alpha = np.minimum(1, edge / 115) * np.interp(heights, [0, 8, 30, 120, 500], [0, 65, 110, 185, 245])
+    valid = np.isfinite(heights) & (heights != band.GetNoDataValue())
+    image = gdal.GetDriverByName("GTiff").Create(str(output), cols, rows, 4, gdal.GDT_Byte)
+    image.SetGeoTransform(dem.GetGeoTransform())
+    image.SetProjection(dem.GetProjection())
+    for channel in range(3):
+        values = np.interp(heights, stops, ramp[:, channel]) + light
+        image.GetRasterBand(channel + 1).WriteArray(np.clip(values, 0, 255).astype("uint8"))
+    image.GetRasterBand(4).SetColorInterpretation(gdal.GCI_AlphaBand)
+    image.GetRasterBand(4).WriteArray(np.where(valid, alpha, 0).astype("uint8"))
+    image.Close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("west", type=Path)
@@ -61,16 +108,19 @@ def main():
         dem = scratch / "pilot.tif"
         contour = scratch / "contours.gpkg"
         shade = scratch / "shade.tif"
+        tinted = scratch / "relief.tif"
         run("gdalbuildvrt", "-q", str(vrt), str(args.west), str(args.east))
         run("gdal_translate", "-q", "-projwin", west, north, east, south, str(vrt), str(dem))
         run("gdal_contour", "-q", "-a", "elev", "-fl", *(str(z) for z in range(25, 1951, 25)),
             "-nln", "contours", "-f", "GPKG", str(dem), str(contour))
+        (args.out / "labels.geojson").write_text(json.dumps(contour_labels(contour), separators=(",", ":")) + "\n")
         run("ogr2ogr", "-f", "MVT", str(args.out / "contours"), str(contour),
             "-dsco", "MINZOOM=9", "-dsco", "MAXZOOM=12", "-dsco", "COMPRESS=NO",
             "-dsco", "SIMPLIFICATION=1.5", "-dsco", "SIMPLIFICATION_MAX_ZOOM=0.6")
         run("gdaldem", "hillshade", str(dem), str(shade), "-q", "-compute_edges", "-s", "111120")
+        render_relief(dem, shade, tinted)
         run("gdal2tiles.py", "--legacy", "--quiet", "--xyz", "--zoom=9-12", "--webviewer=none",
-            "--tiledriver=PNG", "--processes=4", str(shade), str(args.out / "relief"))
+            "--tiledriver=PNG", "--processes=4", str(tinted), str(args.out / "relief"))
         for layer, extension in (("relief", "png"), ("contours", "pbf")):
             if not any((args.out / layer).rglob(f"12/*/*.{extension}")):
                 raise RuntimeError(f"No maximum-zoom tiles produced for {layer}")
@@ -79,8 +129,11 @@ def main():
             if not vector_tile.exists():
                 vector_tile.parent.mkdir(parents=True, exist_ok=True)
                 vector_tile.touch()
-        run("ogr2ogr", "-clipsrc", west, south, east, north, "-simplify", ".00012",
-            "-select", "HYBAS_ID,NEXT_DOWN", "-lco", "COORDINATE_PRECISION=5",
+        # Clip the original boundaries as lines. Clipping polygons first would
+        # create straight edges on the pilot boundary that look like divides.
+        run("ogr2ogr", "-dialect", "SQLITE", "-sql",
+            "SELECT ST_Boundary(geometry) AS geometry, HYBAS_ID, NEXT_DOWN FROM hybas_as_lev08_v1c",
+            "-clipsrc", west, south, east, north, "-simplify", ".00012", "-lco", "COORDINATE_PRECISION=5",
             str(args.out / "subbasins.geojson"), f"/vsizip/{args.basins.resolve()}/hybas_as_lev08_v1c.shp")
         (args.out / "profiles.json").write_text(json.dumps(profiles(dem), separators=(",", ":")) + "\n")
     manifest = {
@@ -94,7 +147,7 @@ def main():
         "subbasins": {"product": "HydroBASINS Asia level 8 v1c", "sha256": sha256(args.basins),
                       "url": "https://www.hydrosheds.org/products/hydrobasins"},
         "tiles": {"minimumZoom": 9, "maximumZoom": 12,
-                  "contours": "25 m, 100 m index", "raster": "XYZ PNG hillshade"},
+                  "contours": "25 m, 100 m index", "raster": "XYZ PNG elevation tint and hillshade with feathered pilot edges"},
     }
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 

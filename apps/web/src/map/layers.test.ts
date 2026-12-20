@@ -255,11 +255,10 @@ describe("map colour system — severity maps derive from STATUS", () => {
     expect(L.WATCH_BAND_RGB.watch).toEqual(L.GAUGE_COLOR.watch);
   });
 
-  test("flood risk / marks / flood-prone / HII / UNOSAT keep domain alpha on STATUS hues", () => {
+  test("flood risk / marks / flood-prone / UNOSAT keep domain alpha on STATUS hues", () => {
     expect(L.FLOOD_COLOR).toEqual({ high: rgba("critical", 44), medium: rgba("warning", 36), low: rgba("watch", 28) });
     expect(L.MARK_COLOR).toEqual({ pabuk: rgb("critical"), normal: rgb("watch") });
     expect(L.FLOOD_PRONE_COLOR).toEqual({ 1: rgba("critical", 200), 2: rgba("warning", 180), 3: rgba("watch", 160) });
-    expect(L.HII_RISK_COLOR).toEqual({ 1: rgba("critical", 210), 2: rgba("warning", 190), 3: rgba("watch", 170) });
     expect(L.UNOSAT_SEVERITY_COLOR).toEqual({
       extreme: rgba("critical", 220), high: rgba("warning", 200), medium: rgba("watch", 180), low: rgba("normal", 160),
     });

@@ -1,5 +1,72 @@
 {
-  "source": "GISTDA Disaster Platform",
-  "sourceUrl": "https://opendata.gistda.or.th/dataset/flood-disaster-data",
-  "datasets": []
+  "source": "Copernicus Emergency Management Service · Global Flood Monitoring",
+  "sourceUrl": "https://global-flood.emergency.copernicus.eu/technical-information/glofas-gfm/",
+  "datasets": [
+    {
+      "id": "ENSEMBLE_FLOOD_20261219T230156_VV_AS020M_E048N003T3",
+      "kind": "detected",
+      "label": "Sentinel-1 · Copernicus GFM",
+      "sourceUrl": "https://catalogue.services.eodc.eu/collections/GFM/items/ENSEMBLE_FLOOD_20261219T230156_VV_AS020M_E048N003T3",
+      "start": "2026-12-19T23:01:56Z",
+      "end": "2026-12-19T23:01:56Z",
+      "image": "ENSEMBLE_FLOOD_20261219T230156_VV_AS020M_E048N003T3.png",
+      "bbox": [
+        99.62,
+        8.18998217926501,
+        100.22977641486034,
+        8.829999999999998
+      ],
+      "validPixels": 638808,
+      "floodPixels": 429,
+      "sha256": {
+        "ensemble_flood_extent": "5092620e025a220b258f6c67f9b063fba06273d3fe947825fa11298190b5af94",
+        "exclusion_mask": "990ea57c88f95abdf52207837aa9263fa497a08c06ccf94bd98b54b68d404cc8",
+        "reference_water_mask": "62f629e40905ecbb68bc9e6b159768085c687b63f6d09d2f2191ffc1137c6a77"
+      }
+    },
+    {
+      "id": "ENSEMBLE_FLOOD_20241216T113554_VV_AS020M_E048N003T3",
+      "kind": "detected",
+      "label": "Sentinel-1 · Copernicus GFM",
+      "sourceUrl": "https://catalogue.services.eodc.eu/collections/GFM/items/ENSEMBLE_FLOOD_20241216T113554_VV_AS020M_E048N003T3",
+      "start": "2024-12-16T11:35:54Z",
+      "end": "2024-12-16T11:35:54Z",
+      "image": "ENSEMBLE_FLOOD_20241216T113554_VV_AS020M_E048N003T3.png",
+      "bbox": [
+        99.62,
+        8.18998217926501,
+        100.22977641486034,
+        8.829999999999998
+      ],
+      "validPixels": 1890849,
+      "floodPixels": 92903,
+      "sha256": {
+        "ensemble_flood_extent": "07d24552c2f200772b235000fb499c64f65504deb04da436f5710ee98ce0d80c",
+        "exclusion_mask": "30106c237cad7e18a997bbfae51205b3ea4946afd02ed773ac14cdc8784ec49e",
+        "reference_water_mask": "62f629e40905ecbb68bc9e6b159768085c687b63f6d09d2f2191ffc1137c6a77"
+      }
+    },
+    {
+      "id": "ENSEMBLE_FLOOD_20241215T231109_VV_AS020M_E048N003T3",
+      "kind": "detected",
+      "label": "Sentinel-1 · Copernicus GFM",
+      "sourceUrl": "https://catalogue.services.eodc.eu/collections/GFM/items/ENSEMBLE_FLOOD_20241215T231109_VV_AS020M_E048N003T3",
+      "start": "2024-12-15T23:11:09Z",
+      "end": "2024-12-15T23:11:09Z",
+      "image": "ENSEMBLE_FLOOD_20241215T231109_VV_AS020M_E048N003T3.png",
+      "bbox": [
+        99.62,
+        8.18998217926501,
+        100.22977641486034,
+        8.829999999999998
+      ],
+      "validPixels": 1891177,
+      "floodPixels": 37995,
+      "sha256": {
+        "ensemble_flood_extent": "050d5d56d5cef6aca6da517219d93d28d53dc5c0fab2867387478697f7d54d7c",
+        "exclusion_mask": "ce678d3f8e1ebc01a0bbaeb91698176b36b133ca04dd912bb58c33036e8c0c9c",
+        "reference_water_mask": "62f629e40905ecbb68bc9e6b159768085c687b63f6d09d2f2191ffc1137c6a77"
+      }
+    }
+  ]
 }

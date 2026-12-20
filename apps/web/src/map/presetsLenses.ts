@@ -162,8 +162,14 @@ export type MapViewState =
   | { kind: "lens"; lensId: LensId }
   | { kind: "custom"; label: string };
 
-export function layerCanEnable(_id: LayerId): boolean {
-  return true;
+// Historical approximations remain catalogued for reproducibility. The operational
+// map links to reviewed History evidence with dates, boundaries and coverage.
+const UNVERIFIED_OPERATIONAL_LAYERS = new Set<LayerId>([
+  "historical-floods", "flood-extent-2025", "flood-risk-zones", "flood-risk-overlay",
+  "national-flood-prone", "hii-tambon-risk", "alphaearth-floodprone",
+]);
+export function layerCanEnable(id: LayerId): boolean {
+  return !UNVERIFIED_OPERATIONAL_LAYERS.has(id);
 }
 
 export interface Lens {
@@ -418,7 +424,7 @@ const SATELLITE_DELAY_DAYS: Partial<Record<LayerId, number>> = {
   "satellite-no2":                1,    // OMI NO2 ~24 h
   "satellite-flood":              3,    // MODIS 3-day combined flood
   "satellite-esri":               0,    // Esri mosaic — not date-specific
-  "satellite-terrain":            0,    // OpenTopoMap — vector, static
+  "satellite-terrain":            0,    // Local Copernicus terrain tiles
 };
 
 export function satelliteFreshness(id: LayerId): { label: string; date: string } | null {

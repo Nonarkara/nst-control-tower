@@ -7,10 +7,10 @@ interface Props {
   onChange: (p: MobilePanel) => void;
 }
 
-const TABS: { id: MobilePanel; label: string; sub: string }[] = [
-  { id: "brief",  label: "BRIEF",  sub: "WEATHER · DATA" },
-  { id: "map",    label: "MAP",    sub: "CITY · 3D" },
-  { id: "layers", label: "LAYERS", sub: "MAP · NEWS" },
+const TABS: { id: MobilePanel; label: string }[] = [
+  { id: "brief",  label: "BRIEF" },
+  { id: "map",    label: "MAP" },
+  { id: "layers", label: "LAYERS" },
 ];
 
 /**
@@ -54,7 +54,6 @@ export function MobileNav({ panel, onChange }: Props) {
               onKeyDown={(e) => onKeyDown(e, i)}
             >
               <span className="mobile-nav-label">{t.label}</span>
-              <span className="mobile-nav-sub">{t.sub}</span>
             </button>
           );
         })}

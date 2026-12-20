@@ -5,6 +5,7 @@ import {
   COMPUTED_LAYERS,
   LAYER_GROUP_LABEL,
   LENSES,
+  layerCanEnable,
   satelliteFreshness,
   type LayerGroup,
   type LayerId,
@@ -38,7 +39,7 @@ const GROUP_ORDER: LayerGroup[] = ["municipality", "maritime", "mobility", "inci
 // make it understandable. Only the satellite-heavy groups need one.
 const GROUP_HINT: Partial<Record<LayerGroup, string>> = {
   imagery:
-    "Map backdrops + satellite washes. Pick ONE base (Esri HD / MODIS / VIIRS / terrain); the colour overlays (rain · heat · haze · NO₂ · NDVI) each tint the whole map — one at a time. Hover any layer for detail.",
+    "Streets, Terrain and Aerial are in the basemap selector. Advanced imagery replaces the base. Rain, heat and air-quality overlays each tint the map.",
   environment:
     "Flood, water & earth-observation layers — the city's flood story. Hover any layer for what it shows.",
 };
@@ -48,7 +49,10 @@ export function LayerPalette({ lens, onLensChange, enabled, onToggleLayer, count
   const grouped = useMemo(() => {
     const m = new Map<LayerGroup, typeof ALL_LAYERS>();
     for (const g of GROUP_ORDER) m.set(g, []);
-    for (const l of ALL_LAYERS) m.get(l.group)?.push(l);
+    for (const l of ALL_LAYERS) {
+      if (!layerCanEnable(l.id) || l.id === "satellite-esri" || l.id === "satellite-terrain") continue;
+      m.get(l.group)?.push(l);
+    }
     return m;
   }, []);
 
