@@ -29,13 +29,13 @@ test("renders the real terrain bundle and keeps station observation age separate
   await expect(page.locator(".maplibregl-canvas")).toBeVisible();
   await expect(page.getByLabel("Flood data sources")).toContainText("1/3 stations");
   await page.getByText("Select a station to inspect", { exact: true }).click();
-  await page.getByLabel("Station", { exact: true }).selectOption("river:PTTEP3");
+  await page.getByRole("combobox", { name: "Station", exact: true }).selectOption("river:PTTEP3");
   await expect(page.getByText("11 cm below bank", { exact: false })).toBeVisible();
   await page.clock.fastForward(120_000);
   await expect(page.getByLabel("Flood data sources")).toContainText("No usable recent readings");
   await expect(page.getByText(/Historical ·/)).toBeVisible();
-  await page.getByLabel("Station type").selectOption("rain");
-  await page.getByLabel("Station", { exact: true }).selectOption("rain:RAIN0");
+  await page.getByRole("combobox", { name: "Station type", exact: true }).selectOption("rain");
+  await page.getByRole("combobox", { name: "Station", exact: true }).selectOption("rain:RAIN0");
   await expect(page.getByText("24-hour rainfall · 0.0 mm")).toBeVisible();
 });
 
@@ -48,14 +48,14 @@ for (const [width, height] of [[390, 844], [1024, 768], [1440, 900]] as const) {
     await page.getByRole("button", { name: "English" }).click();
     await page.getByRole("button", { name: "Scenario" }).click();
     await expect(page.getByText("9,237 of 18,359 survey points below the selected level")).toBeVisible();
+    await page.getByRole("checkbox", { name: "Terrain" }).uncheck();
     const requests: string[] = [];
     page.on("request", request => {
       if (/road-levels|flood-marks|\/contours\/|\/relief\//.test(request.url())) requests.push(request.url());
     });
-    await page.getByRole("checkbox", { name: "Terrain" }).uncheck();
     await page.getByRole("slider").press("ArrowRight");
     await expect(page.getByText("9,435 of 18,359 survey points below the selected level")).toBeVisible();
-    await page.getByLabel("Area", { exact: true }).selectOption("klai");
+    await page.getByRole("combobox", { name: "Area", exact: true }).selectOption("klai");
     await expect(page.getByRole("button", { name: "Go to survey area" })).toBeVisible();
     expect(requests).toHaveLength(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -84,7 +84,7 @@ test("history identifies absent coverage and switches dated source assets withou
   await page.getByRole("button", { name: "English" }).click();
   await page.getByRole("button", { name: "History" }).click();
   await expect(page.getByText(/16 Dec 2024/)).toBeVisible();
-  await page.getByLabel("Dataset").selectOption("two");
+  await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption("two");
   await expect(page.getByText(/19 Dec 2024/)).toBeVisible();
 });
 
@@ -102,7 +102,7 @@ test("without WebGL, station list is usable through a feed outage", async ({ pag
   await page.getByRole("button", { name: "English" }).click();
   await expect(page.getByText("Map unavailable. The evidence panel remains available.")).toBeVisible();
   await expect(page.getByLabel("Flood data sources")).toContainText("River gauges · Unavailable");
-  await page.getByLabel("Station type").selectOption("rain");
-  await page.getByLabel("Station", { exact: true }).selectOption("rain:RAIN0");
+  await page.getByRole("combobox", { name: "Station type", exact: true }).selectOption("rain");
+  await page.getByRole("combobox", { name: "Station", exact: true }).selectOption("rain:RAIN0");
   await expect(page.getByText("24-hour rainfall · 0.0 mm")).toBeVisible();
 });

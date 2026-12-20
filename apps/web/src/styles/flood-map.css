@@ -4,6 +4,7 @@
   color: #edf4f6;
   min-height: 100dvh;
   width: 100%;
+  box-sizing: border-box;
   overflow: auto;
   padding: clamp(12px, 2.1vw, 30px);
   font-family: var(--font-sans, system-ui, sans-serif);

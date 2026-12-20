@@ -83,13 +83,13 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
     >
       <NavigationControl position="top-right" showCompass={false} />
       {tiles && <Source id="relief" type="raster" tiles={[origin + terrainAssets + "/relief/{z}/{x}/{y}.png"]} minzoom={9} maxzoom={12} bounds={tileBounds} tileSize={256}>
-        <Layer id="relief" type="raster" paint={{ "raster-opacity": 0.44, "raster-brightness-max": 0.64 }} />
+        <Layer id="relief" type="raster" paint={{ "raster-opacity": 0.44, "raster-brightness-max": 0.55 }} />
       </Source>}
       {tiles && <Source id="contours" type="vector" tiles={[origin + terrainAssets + "/contours/{z}/{x}/{y}.pbf"]} minzoom={9} maxzoom={12} bounds={tileBounds}>
         <Layer id="contours" source-layer="contours" type="line"
           filter={["==", ["%", ["get", "elev"], 100], 0]}
           paint={{ "line-color": "#a9c5ce", "line-width": 1.15, "line-opacity": 0.64 }} />
-        <Layer id="minor-contours" source-layer="contours" type="line" minzoom={11}
+        <Layer id="minor-contours" source-layer="contours" type="line" minzoom={12}
           filter={["!=", ["%", ["get", "elev"], 100], 0]}
           paint={{ "line-color": "#a9c5ce", "line-width": .62, "line-opacity": 0.58 }} />
       </Source>}
@@ -137,7 +137,7 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
       {zoom >= 9.5 && places.map(place => <Marker key={place.en} longitude={place.x} latitude={place.y} anchor="bottom" offset={[0, -7]}>
         <span className="flood-map-place">{thai ? place.th : place.en}</span>
       </Marker>)}
-      {tiles && zoom >= 10 && zoom <= 13 && area === "tha-dee" && terrainLabels.map(label =>
+      {tiles && zoom >= 10 && zoom <= 13 && area === "tha-dee" && terrainLabels.filter(label => label.metres % 100 === 0 || zoom >= 12).map(label =>
         <Marker key={label.metres} longitude={label.x} latitude={label.y}><span className="flood-map-elevation">{label.metres} m</span></Marker>)}
     </MapView>
     {tiles && terrainFailed && <span className="flood-map-note" role="status">{thai ? "โหลดชั้นภูมิประเทศได้ไม่ครบ" : "Some terrain tiles are unavailable"}</span>}
