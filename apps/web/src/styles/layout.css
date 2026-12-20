@@ -404,18 +404,29 @@ input:focus-visible,
   position: absolute;
   inset: 0;
 }
-.map-area--with-reading { display:flex; flex-direction:column; padding-bottom:62px; }
+/* Pair the nav's tappable row with the device inset everywhere it has to clear. */
+.shell.mobile { --mobile-nav-height: calc(49px + env(safe-area-inset-bottom, 0px)); }
+.map-area--with-reading { display:flex; flex-direction:column; padding-bottom:var(--mobile-nav-height); }
 .map-area--with-reading .map-host { position:relative; inset:auto; flex:1; min-height:0; }
-.map-situation { flex:none; display:grid; gap:4px; padding:8px 12px; background:var(--panel); border-top:1px solid var(--line); }
-.map-situation p { margin:0; max-width:75ch; }
-.map-situation__headline { font-size:var(--text-sm); font-weight:var(--weight-bold); line-height:1.35; }
-.map-situation .pc-glyph { color:var(--status,var(--ink)); }
-.map-situation__age { font-size:13px; color:var(--ink-2); line-height:1.35; }
-.map-situation .btn { justify-self:start; min-height:44px; max-width:100%; white-space:normal; text-align:left; }
-@media (min-width:601px) {
-  .map-situation { grid-template-columns:minmax(0,1fr) auto; column-gap:16px; align-items:center; }
-  .map-situation p { grid-column:1; }
-  .map-situation .btn { grid-column:2; grid-row:1 / span 2; }
+.map-situation {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.map-situation p { margin: 0; max-width: 75ch; overflow-wrap: anywhere; }
+.map-situation__headline { grid-column: 1 / -1; font-size: var(--text-sm); font-weight: var(--weight-bold); line-height: 1.35; }
+.map-situation .pc-glyph { color: var(--status, var(--ink)); }
+.map-situation__age { grid-column: 1; font-size: 13px; color: var(--ink-2); line-height: 1.35; }
+.map-situation .btn { grid-column: 2; min-height: 44px; min-width: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@media (min-width: 601px) {
+  .map-situation { grid-template-columns: minmax(0, max-content) fit-content(35%); justify-content: start; }
+  .map-situation__headline { grid-column: 1; }
+  .map-situation .btn { grid-row: 1 / span 2; }
 }
 .shell.mobile .map-area--with-reading .map-navigation { position:absolute; bottom:8px; right:8px; }
 .shell.mobile .map-host .chatbox-closed { position:absolute; bottom:8px; left:8px; right:auto; }
@@ -2387,14 +2398,14 @@ input:focus-visible,
   .shell.mobile .building-search { width: 92vw; left: 4vw; transform: none; top: 8px; }
   .shell.mobile .building-card { width: 86vw; right: 7vw; top: 56px; }
 
-  /* Brief + Layers are slide-up sheets below the 52px header, above the 56px nav,
+  /* Brief + Layers are slide-up sheets below the 52px header, above the tab bar,
      each scrolling vertically on its own. */
   .shell.mobile .left-bar,
   .shell.mobile .right-bar {
     position: fixed;
     z-index: 90;
     top: 52px;
-    bottom: 62px;
+    bottom: var(--mobile-nav-height);
     left: 0;
     right: 0;
     width: 100%;
@@ -2477,14 +2488,7 @@ input:focus-visible,
   .shell.mobile .right-bar {
     right: auto;
     width: var(--tablet-rail);
-    /* The rail's scroll viewport ends where the fixed tab bar begins.
-       It used to run to the bottom of the screen with 62px of bottom
-       padding instead — but padding only clears the tab bar at the END of
-       the scroll. Mid-scroll, sections passed behind the opaque tab bar and
-       their headers became unclickable (measured: a section header whose
-       hit-test landed on the tab button). The tab bar is full width and
-       opaque, so nothing shows in the strip below the rail anyway. */
-    bottom: 62px;
+    /* End the scroll viewport at the tab bar so every section remains reachable. */
     padding-bottom: 0;
     border-right: 1px solid var(--line);
     border-left: 0;
@@ -2495,7 +2499,7 @@ input:focus-visible,
 
   /* The rail now ends on the tab bar's edge, so the sticky fade measures
      from the content box, which already ends there — no extra offset, and
-     adding one would lift the fade 62px into the middle of the content. */
+     adding one would lift the fade into the middle of the content. */
 
   /* The landmark search was sized for a phone (92vw) — at tablet width that
      is a 942px box for one input. It keeps the desktop's width and centre. */
@@ -2507,7 +2511,7 @@ input:focus-visible,
   }
 }
 
-/* ── Mobile map-tab HUD: declutter the floating controls and clear the 62px
+/* ── Mobile map-tab HUD: declutter the floating controls and clear the
    bottom nav. A second max-width:900px block so these win source-order ties
    without re-touching the tab-indented rules above. ── */
 @media (max-width: 1100px) {
@@ -2517,11 +2521,11 @@ input:focus-visible,
   /* Keep: search (top), concierge (bottom), zoom + compass (bottom-right),
      all stacked above the bottom nav. */
   .shell.mobile .building-search { top: 8px; }
-  .shell.mobile .chatbox-closed { bottom: 72px; }
+  .shell.mobile .chatbox-closed { bottom: calc(var(--mobile-nav-height) + 8px); }
   .shell.mobile .map-navigation {
     position: fixed;
     right: 8px;
-    bottom: calc(62px + 8px + 44px + 8px);
+    bottom: calc(var(--mobile-nav-height) + 8px + 44px + 8px);
   }
   /* Map-only HUD hides while a Brief/Layers sheet is up. */
   .shell.mobile.mobile-panel-brief .map-compass,
@@ -2537,11 +2541,8 @@ input:focus-visible,
   left: 0;
   right: 0;
   z-index: 95;
-  /* No global border-box reset in this codebase, so the 1px top border used
-     to sit outside the 62px and the bar measured 63px — one pixel over the
-     rail's bottom edge. */
   box-sizing: border-box;
-  height: 62px;
+  height: var(--mobile-nav-height);
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   background: var(--panel);
@@ -2555,10 +2556,8 @@ input:focus-visible,
   background: transparent;
   color: var(--ink-2);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--s-1);
   padding: 0 var(--s-1);
   cursor: pointer;
   position: relative;
@@ -2581,14 +2580,6 @@ input:focus-visible,
   font-size: var(--text-xs);
   font-weight: var(--weight-bold);
 }
-.mobile-nav-sub {
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-.mobile-nav-btn.active .mobile-nav-sub { color: var(--ink-2); }
-
 /* Lens explainer text — shows the long-form describe for the active lens */
 .lens-explainer {
   margin: var(--s-1) 0 0;

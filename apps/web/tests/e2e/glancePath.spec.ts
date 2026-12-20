@@ -20,6 +20,20 @@ for (const width of [390,1024,1440]) test(`map entry, evidence exit and keyboard
     await expect(page.getByRole('tab',{name:/^MAP/})).toHaveAttribute('aria-selected','true');
     await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('11 ซม. ต่ำกว่าตลิ่ง');
     await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('cache');
+    const rail = await page.getByRole("region", { name: "Water map readout" }).evaluate(el => {
+      const reading = el.getBoundingClientRect();
+      const clock = el.querySelector(".map-situation__age")!.getBoundingClientRect();
+      const action = el.querySelector("button")!.getBoundingClientRect();
+      const tabs = document.querySelector(".mobile-nav")!.getBoundingClientRect();
+      return { readingBottom: reading.bottom, clockRight: clock.right, actionLeft: action.left,
+        actionHeight: action.height, actionWidth: action.width, tabsTop: tabs.top, tabsHeight: tabs.height };
+    });
+    expect(rail.clockRight).toBeLessThanOrEqual(rail.actionLeft);
+    expect(rail.actionHeight).toBeGreaterThanOrEqual(44);
+    expect(rail.actionWidth).toBeGreaterThanOrEqual(44);
+    expect(rail.tabsHeight).toBeLessThanOrEqual(50);
+    expect(rail.readingBottom).toBeCloseTo(rail.tabsTop, 0);
+
     await page.getByRole('button',{name:'More',exact:true}).press('Tab');
     expect(await page.evaluate(()=>!!document.activeElement?.closest('[inert]'))).toBe(false);
   }else await expect(page.getByRole('button',{name:'Layers & news',exact:true})).toHaveAttribute('aria-expanded','false');
