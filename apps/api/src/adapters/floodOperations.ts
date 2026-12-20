@@ -122,7 +122,11 @@ export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperat
     const cameraWork = withinOperationsDeadline(Promise.allSettled([observationsWork, weatherWork, tideWork]).then(() => fetchNstCctv()));
     // Context fans out to three providers. Start it after the critical
     // observations so this optional work cannot compete for their connections.
-    const relayContextWork = withinOperationsDeadline(observationsWork.then(() => fetchFloodContext()));
+    const relayContext = observationsWork.then(() => fetchFloodContext());
+    // A slow observation request can use up the briefing's budget. Let the
+    // context fetch finish for the next request even if this response leaves without it.
+    await finishBackgroundWork(relayContext.catch(() => {}), false);
+    const relayContextWork = withinOperationsDeadline(relayContext);
     const [weather, tide, context, cameras] = await Promise.allSettled([
       weatherWork, tideWork, relayContextWork, cameraWork,
     ]);

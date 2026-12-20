@@ -95,3 +95,36 @@ it("a recent report with malformed status cannot overwrite the last known DWR wa
   expect(result.features[0]).toMatchObject({ statusKnown: false });
   expect(await cache.store.get(DWR_SNAPSHOT_KEY)!.clone().json()).toEqual(snapshot);
 });
+
+it("promotes the next successful origin read while a warm isolate serves retained readings", async () => {
+  vi.resetModules();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const now = new Date("2026-11-06T08:00:00Z");
+  vi.setSystemTime(now);
+  const { fetchEwsStations, DWR_SNAPSHOT_KEY } = await import("./dwrEws");
+  const { withCacheLifetime } = await import("../lib/cache");
+  const retained = { ...snapshot, meta: { ...snapshot.meta, fetchedAt: "2026-11-06T07:58:00.000Z" } };
+  vi.stubGlobal("caches", cachesFor(DWR_SNAPSHOT_KEY, retained));
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response("origin timeout", { status: 522 }))
+    .mockResolvedValueOnce(Response.json([{
+      stn: "RECOVERED", status: 2, province: "นครศรีธรรมราช", latitude: 8.4, longitude: 99.9,
+      date: "06/11/69 14:45 น.",
+    }]));
+  vi.stubGlobal("fetch", fetch);
+  const work: Promise<unknown>[] = [];
+  const read = () => withCacheLifetime(promise => work.push(promise), fetchEwsStations);
+  expect((await read()).meta.fallbackTier).toBe("cache");
+  await Promise.all(work.splice(0));
+
+  vi.setSystemTime(now.getTime() + 61_000);
+  expect((await read()).meta.fallbackTier).toBe("cache");
+  await Promise.all(work);
+  const recovered = await read();
+  expect(recovered.meta).toMatchObject({ fallbackTier: "live", fetchedAt: "2026-11-06T08:01:01.000Z" });
+  expect(recovered.features[0]).toMatchObject({ id: "RECOVERED", status: 2, observedAt: "2026-11-06T07:45:00.000Z" });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const request = new Request(fetch.mock.calls[1][0], fetch.mock.calls[1][1]);
+  expect(request.headers.get("content-type")).toContain("application/x-www-form-urlencoded");
+  expect(await request.text()).toBe("action=LoadStation");
+});

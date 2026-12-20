@@ -10,7 +10,7 @@
  */
 
 import { hasRainReading, hasRiverReading, isCurrentObservation, type NormalizedFeed, type RainfallStation, type WaterGauge } from "@nst/shared";
-import { cacheAgeMinutes, cachedWithStale as cached } from "../lib/cache.js";
+import { cacheAgeMinutes, hasCacheEntry, cachedWithStale as cached } from "../lib/cache.js";
 import { ageOperationalFeed } from "../lib/operationalFeed.js";
 import { observeGaugeTrend, recordGaugeSample } from "../lib/gaugeHistory.js";
 import { fetchJsonOrThrow } from "./common.js";
@@ -424,14 +424,14 @@ function relayDown<T>(kind: string, source: string): NormalizedFeed<T> {
 }
 
 let relayPending: ReturnType<typeof fetchRelay> | undefined;
-function getDisplayRelay() {
-  relayPending ??= fetchRelay().finally(() => { relayPending = undefined; });
+function getDisplayRelay(cacheKey: string) {
+  relayPending ??= fetchRelay({ waitForRefresh: hasCacheEntry(cacheKey) }).finally(() => { relayPending = undefined; });
   return relayPending;
 }
 
 async function gaugesViaRelay(direct = false): Promise<NormalizedFeed<WaterGauge>> {
   try {
-    const relay = direct ? await fetchRelayDirect() : await getDisplayRelay();
+    const relay = direct ? await fetchRelayDirect() : await getDisplayRelay("thaiwater-gauges");
     const { gauges, silent } = mapRelayWater(relay.water);
     if (!gauges.some(row => isCurrentObservation(row.observedAt) && hasRiverReading(row))) throw new Error("No reporting river stations in relay snapshot");
     for (const g of gauges) {
@@ -457,7 +457,7 @@ async function gaugesViaRelay(direct = false): Promise<NormalizedFeed<WaterGauge
 
 async function rainViaRelay(direct = false): Promise<NormalizedFeed<RainfallStation>> {
   try {
-    const relay = direct ? await fetchRelayDirect() : await getDisplayRelay();
+    const relay = direct ? await fetchRelayDirect() : await getDisplayRelay("thaiwater-rain");
     const { stations, silent } = mapRelayRain(relay.rain);
     if (!stations.some(row => isCurrentObservation(row.observedAt) && hasRainReading(row))) throw new Error("No reporting rain stations in relay snapshot");
     stations.sort((a, b) => (b.rain24h ?? 0) - (a.rain24h ?? 0));

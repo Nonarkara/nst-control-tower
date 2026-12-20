@@ -152,6 +152,19 @@ describe("shared last-good snapshot survives cold-isolate source outages", () =>
     rejectFetch(new Error("origin unavailable")); await Promise.all(work);
     expect((await c.store.get(RELAY_URL)!.clone().json() as {relayFetchedAt:string}).relayFetchedAt).toBe(storedAt);
   });
+  it("returns the refreshed relay payload to a warm adapter instead of caching the old one again", async () => {
+    const c = fakeCaches();
+    const storedAt = new Date(Date.now() - 120_000).toISOString();
+    c.store.set(RELAY_URL, Response.json({ ...payload, relayFetchedAt: storedAt }));
+    vi.stubGlobal("caches", c);
+    const water = [{ ...payload.water[0], wl_msl: 2 }];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...payload, water })));
+    const fresh = await fetchRelay({ waitForRefresh: true });
+    expect(fresh.water).toEqual(water);
+    expect(fresh.relayFromCache).toBe(false);
+    expect(Date.parse(fresh.relayFetchedAt ?? "")).toBeGreaterThan(Date.parse(storedAt));
+  });
+
   it("an empty HTTP200 refresh cannot replace a useful snapshot", async () => {
     const c = fakeCaches();const storedAt = new Date(Date.now()-120_000).toISOString();
     c.store.set(RELAY_URL,Response.json({...payload,relayFetchedAt:storedAt}));
