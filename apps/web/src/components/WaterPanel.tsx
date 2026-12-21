@@ -1,3 +1,4 @@
+import { bankReadingText } from "@nst/shared";
 /**
  * WaterPanel — comprehensive real-time water monitoring for NST.
  *
@@ -118,9 +119,7 @@ function GaugeRow({ g }: { g: WaterGauge }) {
       </p>}
       {g.diffFromBank != null && (
         <p className="flood-meta">
-          {g.diffFromBank >= 0
-            ? `${g.diffFromBank.toFixed(2)} m above bank`
-            : `${Math.abs(g.diffFromBank).toFixed(2)} m below bank`}
+          {bankReadingText(g.diffFromBank, "en")}
           {g.amphoe ? <> · <MixedText text={g.amphoe} /></> : ""}
         </p>
       )}

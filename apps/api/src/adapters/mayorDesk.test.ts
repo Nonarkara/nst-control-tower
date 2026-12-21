@@ -73,7 +73,7 @@ describe("the river part", () => {
     ], NOW);
     expect(p.level).toBe("alert");
     expect(p.th).toContain("ปากนคร");
-    expect(p.th).toContain("เหลือถึงตลิ่ง 0.10 ม.");
+    expect(p.th).toContain("ต่ำกว่าตลิ่ง 10 ซม.");
     expect(p.th).toContain("กำลังขึ้น");
   });
 
@@ -517,7 +517,7 @@ it("a stalled source cannot consume the browser's whole brief budget",async()=>{
 
 
 it("English non-alert statements are limited to current reporting stations, including incomplete coverage",()=>{
- for(const waterLevel of [3,5]){const p=officialPart([ews({status:0,waterLevel}),ews({id:"silent",status:3,observedAt:minutesAgo(200)})],NOW);expect(p.coverageIncomplete).toBe(true);expect(p.en).toContain("current reporting stations");expect(p.en).toContain("1/2");expect(p.en).not.toContain("no DWR alert in force");}
+ for(const waterLevel of [3,5]){const p=officialPart([ews({status:0,waterLevel}),ews({id:"silent",status:3,observedAt:minutesAgo(200)})],NOW);expect(p.coverageIncomplete).toBe(true);expect(p.en).toContain("current reporting stations");expect(p.en).toContain("1 of 2 stations with thresholds");expect(p.en).not.toContain("no DWR alert in force");}
 });
 
 

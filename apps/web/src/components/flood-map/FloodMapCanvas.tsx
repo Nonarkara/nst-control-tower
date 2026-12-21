@@ -169,9 +169,12 @@ export default function FloodMapCanvas({ area, mode, thai, terrain, stationPoint
         <Layer id="stations" type="circle" paint={{
           "circle-radius": ["match", ["get", "kind"], "rain", 4, "official", 6.5, 6],
           "circle-color": ["get", "color"],
-          "circle-opacity": ["match", ["get", "state"], "current", 1, "retained", .8, .62],
-          "circle-stroke-color": "#101b23", "circle-stroke-width": 1.6,
+          "circle-opacity": ["case", ["==", ["get", "state"], "current"], 1, .08],
+          "circle-stroke-color": ["case", ["==", ["get", "state"], "current"], "#101b23", ["get", "color"]],
+          "circle-stroke-width": ["case", ["==", ["get", "state"], "current"], 1.6, 1.8],
         }} />
+        <Layer id="stations-dwr-center" type="circle" filter={["all", ["==", ["get", "kind"], "official"], ["==", ["get", "state"], "current"]]}
+          paint={{ "circle-radius": 2.3, "circle-color": "#101b23" }} />
       </Source>}
       {profileLine && <Source id="section" type="geojson" data={profileLine}>
         <Layer id="section" type="line" paint={{ "line-color": "#ffe39a", "line-width": 2, "line-dasharray": [3, 2] }} />

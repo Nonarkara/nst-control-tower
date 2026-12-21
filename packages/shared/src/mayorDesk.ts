@@ -198,11 +198,30 @@ export function buildDeskAnswer(parts: DeskPart[]): DeskAnswer {
 }
 
 
+/** Older desk payloads contain present-tense wording in retained source text. */
+export function qualifyRetainedDwr(part: DeskPart): DeskPart {
+  if (part.key !== "official" || part.sourceTier !== "cache") return part;
+  const th = "ยังยืนยันสถานะเตือนล่าสุดจาก DWR ไม่ได้";
+  const en = "Latest DWR alert status unconfirmed";
+  if (part.th.startsWith(th)) return part;
+  return {
+    ...part, declared: false, coverageIncomplete: true,
+    level: part.level === "good" ? "unknown" : part.level,
+    headlineTh: th, headlineEn: en,
+    th: `${th} · บันทึกก่อนหน้า: ${part.th.replaceAll("ขณะนี้", "").replaceAll("รายงานปัจจุบัน", "รายงานในรอบนั้น")}`,
+    en: `${en} · Previous record: ${part.en.replaceAll("current reporting stations", "stations reporting at the time")}`,
+  };
+}
+
 /** A retained browser/API snapshot cannot continue to claim a current answer. */
-export function ageMayorDesk(desk: MayorDesk, now: number): MayorDesk {
+export function ageMayorDesk(desk: MayorDesk, now: number, retained = false): MayorDesk {
   const generatedAge = now - Date.parse(desk.generatedAt);
   const stalled = !Number.isFinite(generatedAge) || generatedAge < -300_000 || generatedAge > 300_000;
-  const parts = desk.parts.map((part): DeskPart => {
+  const parts = desk.parts.map((original): DeskPart => {
+    const cachedDwr = original.key === "official" && (retained || stalled) && original.sourceTier === "live"
+      ? { ...original, sourceTier: "cache" as const, sourceCoverage: original.sourceCoverage && { ...original.sourceCoverage, tier: "cache" as const } }
+      : original;
+    const part = qualifyRetainedDwr(cachedDwr);
     const observedAge = now - Date.parse(part.observedAt ?? "");
     const sourceAge = part.sourceFetchedAt ? now - Date.parse(part.sourceFetchedAt) : 0;
     const invalid = stalled || !Number.isFinite(observedAge) || observedAge < -300_000 || observedAge > part.staleAfterMs
@@ -211,7 +230,7 @@ export function ageMayorDesk(desk: MayorDesk, now: number): MayorDesk {
     const sourceCoverage = stalled && part.sourceCoverage?.tier === "live"
       ? { ...part.sourceCoverage, tier: "cache" as const } : part.sourceCoverage;
     if (!invalid || part.level === "unknown") {
-      if (part.sourceTier === "live" && sourceAge > 60_000) return {...part, sourceTier:"cache" as const, sourceCoverage: sourceCoverage && {...sourceCoverage, tier:"cache"}, coverageIncomplete:true};
+      if (part.sourceTier === "live" && sourceAge > 60_000) return qualifyRetainedDwr({...part, sourceTier:"cache" as const, sourceCoverage: sourceCoverage && {...sourceCoverage, tier:"cache"}, coverageIncomplete:true});
       return sourceCoverage === part.sourceCoverage ? part : { ...part, sourceCoverage };
     }
     return {...part, sourceCoverage, level:"unknown" as const, headlineTh:undefined, headlineEn:undefined, declared:false, coverageIncomplete:true,
@@ -236,8 +255,8 @@ export function mayorDeskAction(desk: MayorDesk, language: "th" | "en" = "th"): 
 export function mayorDeskText(desk: MayorDesk, now: number): string {
   const current = ageMayorDesk(desk, now);
   const date = (value: string) => new Date(value).toLocaleString("th-TH", {timeZone:"Asia/Bangkok",hour12:false});
-  return ["บันทึกสรุปสำหรับนายกฯ — เทศบาลนครนครศรีธรรมราช",`บันทึก ${date(new Date(now).toISOString())} · ประมวลผล ${date(current.generatedAt)}`,
+  return ["บันทึกสรุปสำหรับนายกฯ — เทศบาลนครนครศรีธรรมราช",`บันทึก ${date(new Date(now).toISOString())} ICT · ประมวลผล ${date(current.generatedAt)} ICT`,
     "ไม่ใช่ประกาศราชการหรือคำสั่งอพยพ",current.answerTh,`ตรวจสอบต่อ: ${mayorDeskAction(current)}`,
-    ...current.parts.map(part => `${part.titleTh}: ${part.th}\nแหล่งข้อมูล: ${part.sourceTh} · วัด/อ้างอิง ${part.observedAt ? date(part.observedAt) : "ไม่มีเวลา"}${part.sourceTier && part.sourceTier !== "live" ? ` · ${part.sourceTier} (ไม่ใช่ข้อมูลสด)` : ""}`),
+    ...current.parts.map(part => `${part.titleTh}: ${part.th}\nแหล่งข้อมูล: ${part.sourceTh} · วัด/อ้างอิง ${part.observedAt ? date(part.observedAt) + " ICT" : "ไม่มีเวลา"}${part.sourceTier && part.sourceTier !== "live" ? ` · ${part.sourceTier === "cache" ? "ข้อมูลเก็บล่าสุด" : "แหล่งข้อมูลไม่พร้อม"}` : ""}`),
     ...current.gaps, "หลักฐานและประกาศล่าสุด: https://nst.nonarkara.org/flood-ops", "สรุป: https://nst.nonarkara.org/mayor-desk"].join("\n\n");
 }

@@ -45,7 +45,7 @@ describe("the official alert state is never guessed", () => {
     expect(state.checked).toBe(0);
     const line = ewsStatusLine(state);
     expect(line).toContain("ยังยืนยันสถานะเตือน DWR ไม่ได้");
-    expect(line).toContain("ไม่ใช่การไม่มีประกาศ");
+    expect(line).toContain("ไม่มีรายงานล่าสุด");
     expect(line).not.toContain("ไม่มีประกาศเตือน");
     expect(ewsStatusLineEn(state)).toContain("cannot be confirmed");
   });
@@ -62,9 +62,12 @@ describe("the official alert state is never guessed", () => {
     expect(ewsStatusLineEn(state)).toContain("tier prepare");
   });
 
-  it("a last-good snapshot is labelled as such, not as live", () => {
+  it("a retained result leaves the current DWR warning status unconfirmed", () => {
     const state = ewsAlertState([station({ id: "a" })]);
-    expect(ewsStatusLine(state, { fromSnapshot: true })).toContain("จากสแนปช็อตล่าสุด ไม่ใช่ข้อมูลสด");
+    const retained = ewsStatusLine(state, { fromSnapshot: true });
+    expect(retained).toMatch(/^ยังยืนยันสถานะเตือนล่าสุดจาก DWR ไม่ได้/);
+    expect(retained).toContain("ไม่พบประกาศในข้อมูลที่เก็บไว้");
+    expect(retained).not.toContain("ขณะนี้");
     expect(ewsStatusLine(state)).not.toContain("สแนปช็อต");
   });
 });

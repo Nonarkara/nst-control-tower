@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 
 const stamp = new Date().toISOString();
 const meta = { source: "fixture", fetchedAt: stamp, ageMinutes: 0, fallbackTier: "live" };
@@ -21,7 +21,7 @@ test("mayor flood watch separates observations and models without starting camer
   await expect(page.getByRole("heading", { level: 1 })).toContainText("เฝ้าระวังต้นน้ำ");
   await expect(page.locator(".flood-watch-focal")).toContainText("11 ซม.");
   await expect(page.locator(".flood-watch-main")).toContainText("136.6");
-  await expect(page.locator(".flood-watch-table").first()).toContainText("0.11");
+  await expect(page.locator(".flood-watch-table").first()).toContainText("ต่ำกว่าตลิ่ง 11 ซม.");
   await expect(page.getByRole("button", { name: "คัดลอกส่งต่อให้นายกฯ" })).toBeEnabled();
   await expect(page.getByText("กล้องจะไม่เชื่อมต่อจนกดเปิดรับภาพ")).toBeVisible();
   expect(cameraNegotiations).toBe(0);
@@ -70,7 +70,7 @@ test("known near-bank observations survive missing rain and invalid synthesis ti
   await page.getByRole("button", { name: "English summary", exact: true }).click();
   const summary = page.getByRole("region", { name: "English operational summary" });
   await expect(summary).toContainText("within 0.30 m");
-  await expect(summary).toContainText("0.11");
+  await expect(summary).toContainText("11 cm below bank");
   await expect(summary).toContainText("No recent rainfall observations");
   await expect(summary).toContainText("invalid timestamp");
   await expect(page.locator(".flood-watch-layout")).not.toBeVisible();
@@ -90,7 +90,7 @@ test("historical above-bank evidence keeps its timestamp without asserting a cur
   await page.getByRole("button", { name: "English summary", exact: true }).click();
   const summary = page.getByRole("region", { name: "English operational summary" });
   await expect(summary).toContainText("Current conditions unconfirmed");
-  await expect(summary).toContainText("10 cm above the bank reference");
+  await expect(summary).toContainText("10 cm above bank");
   await expect(summary).toContainText("stale");
   await expect(summary).not.toContainText("current station(s) within");
   const artifactDir = process.env.NST_DESK_ARTIFACT_DIR;
@@ -194,12 +194,12 @@ for (const width of [390,1024,1440]) test(`retained DWR warnings stay historical
  await expect(table).toContainText(ewsStation.name);
  await expect(table).toContainText('ล้าสมัย');
  await expect(table).toContainText('180 นาที');
- await expect(page.locator('.flood-watch-status')).toContainText('ยังยืนยันสถานะเตือน DWR ไม่ได้');
+ await expect(page.locator('.flood-watch-status')).toContainText('ยังยืนยันสถานะเตือนล่าสุดจาก DWR ไม่ได้');
  await expect(page.locator('.flood-watch-status')).not.toContainText('DWR ประกาศเตือน');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
  if(process.env.NST_DESK_ARTIFACT_DIR){mkdirSync(process.env.NST_DESK_ARTIFACT_DIR,{recursive:true});await page.screenshot({path:`${process.env.NST_DESK_ARTIFACT_DIR}/dwr-retained-page-${width}.png`});await table.screenshot({path:`${process.env.NST_DESK_ARTIFACT_DIR}/dwr-retained-table-${width}.png`});}
  await page.getByRole('button',{name:'English summary',exact:true}).click();
- await expect(page.getByRole('region',{name:'English operational summary'})).toContainText('DWR warning state cannot be confirmed');
+ await expect(page.getByRole('region',{name:'English operational summary'})).toContainText('Latest DWR alert status unconfirmed');
 });
 
 test("a direct duty link scrolls to the instructions after the route loads", async ({ page }) => {
@@ -209,4 +209,61 @@ test("a direct duty link scrolls to the instructions after the route loads", asy
   const duty = page.locator("#duty-actions");
   await expect(duty).toBeFocused();
   await expect(duty).toBeInViewport();
+});
+
+for (const width of [390, 1024, 1440]) test(`current water, retained DWR and next action are visible together at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+  await page.route("**/api/flood/operations?**", r => r.fulfill({ json: { features: [observation], meta } }));
+  await page.route("**/api/water/ews?**", r => r.fulfill({
+    json: { features: [{ ...ewsStation, status: 0 }], meta: { ...meta, fallbackTier: "cache" } },
+  }));
+  await page.goto("/flood-ops");
+  const reading = page.locator(".flood-watch-distance");
+  const official = page.locator(".flood-watch-status");
+  await expect(reading).toHaveText("ต่ำกว่าตลิ่ง 11 ซม.");
+  await expect(official).toContainText("ยังยืนยันสถานะเตือนล่าสุดจาก DWR ไม่ได้");
+  await expect(official).not.toContainText("ขณะนี้");
+  const verify = page.locator(".flood-watch-decision .flood-watch-verify");
+  for (const target of [reading, official, verify]) await expect(target).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => document.fonts.ready);
+  const dir = process.env.NST_DESK_ARTIFACT_DIR;
+  if (dir) {
+    mkdirSync(dir, { recursive: true });
+    const geometry = await page.evaluate(() => {
+      const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().toJSON();
+      return { viewport: [innerWidth, innerHeight], header: bounds(".flood-watch-head"),
+        reading: bounds(".flood-watch-distance"), status: bounds(".flood-watch-status"),
+        verification: bounds(".flood-watch-verify"), width: document.documentElement.scrollWidth };
+    });
+    writeFileSync(`${dir}/flood-current-${width}.json`, JSON.stringify(geometry, null, 2));
+    await page.screenshot({ path: `${dir}/flood-current-${width}.png` });
+  }
+  await page.getByRole("button", { name: "English summary" }).press("Tab");
+  await expect(verify).toBeFocused();
+  await expect(verify).toHaveCSS("outline-style", "solid");
+  await page.emulateMedia({ media: "print", colorScheme: "dark" });
+  await expect(reading).toBeVisible();
+  await expect(official).toBeVisible();
+  await expect(page.getByRole("button", { name: "พิมพ์ / PDF" })).toBeHidden();
+  if (dir && width === 390) await page.screenshot({ path: `${dir}/flood-print.png`, fullPage: true });
+});
+
+test("the copied Thai brief keeps an actual zero, bank direction, and retained warning status", async ({ page, context, baseURL }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+  const zeroRain = observation.rain.map(r => ({ ...r, rain24h: 0 }));
+  await page.route("**/api/flood/operations?**", r => r.fulfill({ json: { features: [{ ...observation, rain: zeroRain }], meta } }));
+  await page.route("**/api/water/ews?**", r => r.fulfill({
+    json: { features: [ewsStation], meta: { ...meta, fallbackTier: "cache" } },
+  }));
+  await page.goto("/flood-ops");
+  await expect(page.locator(".flood-watch-status")).toContainText("เคยมีสถานะเตรียมพร้อม");
+  await page.getByRole("button", { name: "คัดลอกส่งต่อให้นายกฯ" }).click();
+  await expect(page.getByText("คัดลอกบันทึกพร้อมเวลาและแหล่งข้อมูลแล้ว")).toBeVisible();
+  const brief = await page.evaluate(() => navigator.clipboard.readText());
+  expect(brief).toContain("ต่ำกว่าตลิ่ง 11 ซม.");
+  expect(brief).toContain("0.0 มม./24 ชม.");
+  expect(brief).toContain("เคยมีสถานะเตรียมพร้อม");
+  expect(brief).toContain("ICT");
+  expect(brief).not.toContain("DWR ประกาศเตือน");
+  expect(brief).not.toContain("No observations");
 });

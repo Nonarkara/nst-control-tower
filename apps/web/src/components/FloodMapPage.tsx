@@ -2,10 +2,11 @@ import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type R
 import type { FeatureCollection, Point } from "geojson";
 import { hasDwrClassification, hasRainReading, hasRiverReading, OPERATIONAL_OBSERVATION_MAX_MIN } from "@nst/shared";
 import type { EwsStation, HiiTambonRisk, RainfallStation, WaterGauge } from "@nst/shared";
+import { EWS_TIER_EN, EWS_TIER_TH, type EwsTier } from "../lib/ewsOfficial";
 import { FloodSourceDetails } from "./FloodSourceDetails";
 import { useFeed, type FeedState } from "../hooks/useFeed";
 import { API_BASE } from "../lib/apiBase";
-import { bankDistance, gaugeComparison, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
+import { bankReadingText, gaugeComparison, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
 import { areas, distanceKm, floodAssets, stationCoverage, stationKey, stationState, terrainAssets, validHistoryDataset } from "../lib/floodMapEvidence";
 import type { Area, FloodMode, FloodStation, HistoryDataset, Profile, StationState } from "../lib/floodMapEvidence";
 import type { CctvCamera } from "../map/layers";
@@ -274,6 +275,14 @@ export default function FloodMapPage() {
     </div>
     <div className="flood-map-body">
       <div className="flood-map-spatial">
+        <p className="flood-map-caption" aria-live="polite">
+          <strong>{mode === "current" ? label("ข้อมูลจากสถานี", "Station observations")
+            : mode === "history" ? label("หลักฐานย้อนหลัง", "Historical evidence")
+            : label("ระดับน้ำสมมติ", "Simulated water level")}</strong>
+          {" · "}{mode === "current" ? label("ค่าที่จุดวัด", "Readings at station locations")
+            : mode === "history" ? label("เหตุการณ์ในอดีต", "Past conditions")
+            : label("เทียบระดับถนนที่สำรวจ", "Comparison against surveyed road elevations")}
+        </p>
         {mapEnabled && <MapLoadBoundary onFailure={() => setMapStatus("unavailable")}>
           <Suspense fallback={<div className="flood-map-empty" role="status">{label("กำลังเปิดแผนที่", "Loading map")}</div>}>
             <FloodMapCanvas area={area} mode={mode} thai={thai} terrain={terrain} stationPoints={stationPoints} onStation={id => chooseStation(id, true)}
@@ -294,8 +303,8 @@ export default function FloodMapPage() {
           {mode === "current" && <>
             <span className="flood-map-water">● {label("ระดับน้ำ", "River")}</span>
             <span className="flood-map-rain">• {label("ฝน", "Rain")}</span>
-            <span className="flood-map-dwr">● {label("สถานะ DWR", "DWR status")}</span>
-            <span>● {label("ข้อมูลเก่าหรือขาด", "Older or missing")}</span>
+            <span className="flood-map-dwr">◉ {label("สถานะ DWR", "DWR status")}</span>
+            <span>○ {label("ข้อมูลเก็บไว้ / เก่า / ขาด", "Retained / older / missing")}</span>
           </>}
           {showMarks && marks.data && <span className="flood-map-marks">● {label("รอยคราบน้ำท่วมที่สำรวจ", "Surveyed high-water marks")}</span>}
           {mode === "scenario" && roads.data && <><span className="flood-map-scenario">● {label("จุดถนนต่ำกว่าระดับ", "Survey points below level")}</span><span>● {label("จุดสำรวจอื่น", "Other survey points")}</span></>}
@@ -313,7 +322,7 @@ export default function FloodMapPage() {
             <span>{label("ขอบสีเทา · ไม่พบรายงานหรือไม่จัดชั้น", "Grey outline · unreported or unclassified")}</span>
           </>}
           <span>┄ {label("ลุ่มน้ำย่อย", "Sub-basins")}</span>
-          {terrain && <span>{label("เส้นระดับ 100 ม. · ซูมเพื่อดูช่วง 25 ม.", "100 m contours · 25 m when zoomed in")}</span>}
+          {terrain && <span>{label("เส้นชั้นความสูงเหนือทะเล · ช่วง 100 ม. / ซูม 25 ม.", "Terrain elevation contours · 100 m interval / 25 m zoomed")}</span>}
         </div>
         <details className="flood-map-sources">
           <summary>{label("แหล่งข้อมูลและความละเอียด", "Sources and resolution")}</summary>
@@ -333,7 +342,7 @@ export default function FloodMapPage() {
             <button type="button" disabled={!online} onClick={retryStations}>{label("ลองโหลดข้อมูลสถานีอีกครั้ง", "Retry station feeds")}</button>
           </div>}
           <p className="flood-map-muted">{label("ข้อมูลตามเวลาที่สถานีวัด · ICT", "Station observation time · ICT")} · {OPERATIONAL_OBSERVATION_MAX_MIN / 60} h</p>
-          <FloodSourceDetails sources={sourceCounts} now={now} thai={thai} details />
+          <FloodSourceDetails sources={sourceCounts} now={now} thai={thai} />
           <p><a href="https://www.tmd.go.th/warning-and-events/warning-storm">{label("ประกาศทางการ · กรมอุตุนิยมวิทยา", "Official warnings · TMD")}</a></p>
           <details ref={inspector} open={mapUnavailable || undefined}>
             <summary ref={inspectorSummary}>{selected?.row.name ?? label("เลือกสถานีเพื่อตรวจสอบ", "Select a station to inspect")}</summary>
@@ -350,10 +359,10 @@ export default function FloodMapPage() {
                   : label("ไม่มีสถานีประเภทนี้ในพื้นที่ที่เลือก", "No stations of this type in the selected area.")}
             </p>}
             {selected && <>
-              <p>{describeState(stateFor(selected))} · {sayTime(selected.row.observedAt)} ICT</p>
+              <p>{describeState(stateFor(selected))} · {label("วัด/รายงาน", "Observed/reported")} {sayTime(selected.row.observedAt)} ICT</p>
               {selected.kind === "river" && <RiverReading row={selected.row} thai={thai} />}
-              {selected.kind === "rain" && <p>{label("ฝนสะสม 24 ชม.", "24-hour rainfall")} · {selected.row.rain24h != null && selected.row.rain24h >= 0 ? selected.row.rain24h.toFixed(1) + " mm" : "—"}</p>}
-              {selected.kind === "official" && <p>{label("ระดับแจ้งเตือนที่สถานี", "Station alert level")} · {hasDwrClassification(selected.row) ? selected.row.status + "/3" : "—"}</p>}
+              {selected.kind === "rain" && <p>{label("ฝนสะสม 24 ชม.", "24-hour rainfall")} · {selected.row.rain24h != null && selected.row.rain24h >= 0 ? selected.row.rain24h.toFixed(1) + label(" มม.", " mm") : label("ไม่ทราบ", "Unavailable")}</p>}
+              {selected.kind === "official" && <p>{label("ระดับแจ้งเตือนที่สถานี", "Station alert level")} · {hasDwrClassification(selected.row) ? (thai ? EWS_TIER_TH : EWS_TIER_EN)[selected.row.status as EwsTier] : label("ยืนยันไม่ได้", "Unconfirmed")}</p>}
               <p><a href={selected.kind === "official" ? "https://ews.dwr.go.th/" : "https://nakhonsithammarat.thaiwater.net/"}>{selected.kind === "official" ? "DWR Early Warning" : gaugeSource(feeds[selected.kind].source, thai ? "th" : "en")}</a></p>
               <button type="button" aria-expanded={cameraOpen} onClick={() => setCameraOpen(!cameraOpen)}>{label("กล้องใกล้เคียง", "Nearby water cameras")}</button>
               {cameraOpen && (nearestCamera ? <div><p>{nearestCamera.distance.toFixed(1)} km · {label("ระยะตรงจากสถานี", "Straight-line distance from station")}</p>
@@ -411,7 +420,7 @@ export default function FloodMapPage() {
           <p aria-live="polite">{roads.data ? (thai ? `${formatNumber(below)} จาก ${formatNumber(roads.data.features.length)} จุดสำรวจต่ำกว่าระดับ` : `${formatNumber(below)} of ${formatNumber(roads.data.features.length)} survey points below the selected level`) :
             roads.failed ? label("โหลดข้อมูลสำรวจไม่ได้", "Road survey unavailable") : label("กำลังโหลดข้อมูลสำรวจ", "Loading survey points")}</p>
           {roads.failed && <button type="button" onClick={roads.retry}>{label("ลองโหลดข้อมูลสำรวจอีกครั้ง", "Retry road survey")}</button>}
-          <p>{label("สำรวจเฉพาะถนนพื้นที่ราบตะวันออก · เปรียบเทียบระดับคงที่ ไม่มีการจำลองการไหล", "Survey covers eastern lowland roads. Static level comparison only. Inundation, flow and road access remain unverified.")}</p>
+          <p>{label("เทียบระดับสมมติกับผิวถนนที่สำรวจในพื้นที่ราบตะวันออก · ความลึกน้ำท่วม การไหล และการใช้เส้นทางยังยืนยันไม่ได้", "Survey covers eastern lowland roads. Static level comparison only. Inundation, flow and road access remain unverified.")}</p>
           {area !== "tha-dee" && <button type="button" onClick={() => setArea("tha-dee")}>{label("ไปยังพื้นที่สำรวจ", "Go to survey area")}</button>}
         </>}
         {terrain && <details onToggle={event => setProfileOpen(event.currentTarget.open)}>
@@ -427,10 +436,9 @@ export default function FloodMapPage() {
 
 function RiverReading({ row, thai }: { row: WaterGauge; thai: boolean }) {
   const lang = thai ? "th" : "en";
-  const margin = bankDistance(row.diffFromBank, lang);
   const comparison = gaugeComparison(row, lang);
   return <>
-    <p>{margin ? [margin.value, margin.relation].filter(Boolean).join(" ") : (thai ? "ระยะจากตลิ่งไม่ทราบ" : "Distance to bank unavailable")} · {gaugeTrend(row, lang)}</p>
+    <p><strong>{bankReadingText(row.diffFromBank, lang)}</strong> · {gaugeTrend(row, lang)}</p>
     {comparison && <small>{comparison}</small>}
   </>;
 }

@@ -40,7 +40,7 @@
   font: inherit;
   max-width: 100%;
 }
-.flood-map-page button[aria-pressed="true"] { background: #a4e4f3; border-color: #a4e4f3; color: #10202a; font-weight: 650; }
+.flood-map-page .flood-map-modes button[aria-pressed="true"] { background: #a4e4f3; border-color: #a4e4f3; color: #10202a; font-weight: 650; }
 .flood-map-page :focus-visible { outline: 3px solid #ffe39a; outline-offset: 2px; }
 .flood-map-page input:is([type="range"], [type="checkbox"]) { accent-color: #a4e4f3; }
 .flood-map-page input[type="range"] { display: block; width: 100%; min-height: 42px; }
@@ -169,3 +169,6 @@
   .flood-map-tools > label { min-width: 0; }
   .flood-map-tools > label select { min-width: 0; }
 }
+
+.flood-map-caption { margin: 0 0 6px; color: #dce7eb; font-size: .875rem; }
+.flood-map-caption strong { color: #fff; }

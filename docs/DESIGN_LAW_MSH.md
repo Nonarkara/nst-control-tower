@@ -228,3 +228,26 @@ Keep the report short and concrete:
 
 Remove the invented need for space. Restore the useful picture. Make the screen
 help the human read, choose, and act.
+
+## 9. Flood operations and shared evidence
+
+- Lead the station view with the place and its reading. Keep the relation, value
+  and unit in one phrase. Use the shared bank-reading formatter for Thai and
+  English. A reading at the bank, an unknown bank reference and zero measured
+  rainfall have distinct labels.
+- Keep the official DWR warning and the dashboard's gauge screening distinct.
+  Put uncertainty first when DWR is unreachable or retained. Show the previous
+  warning with its observation time when available. Reserve “current” for
+  evidence whose source and observation time qualify.
+- Report coverage using words that identify the denominator. The count of
+  recent reports out of known stations answers a different question from the
+  count of reporting stations with a usable bank reference. Use ICT for
+  observation, retrieval and report generation. Attach the applicable label
+  to each time, including in copied and printed briefs.
+- Keep map mode visible by the map. Distinguish point observations, historical
+  evidence and the road-elevation comparison. Contour units describe terrain
+  elevation. Retained or missing station readings use an open marker and
+  carry a text status in the station inspector.
+- Test what a reader can infer from one phone viewport, a grayscale print or
+  a forwarded LINE message. Replay an incomplete feed, an official warning,
+  stale and retained warnings, equality at the bank and a measured zero.

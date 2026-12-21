@@ -4,7 +4,7 @@ import type { SituationHeadline as Reading } from "../lib/situationHeadline";
 import { STATUS, type StatusLevel } from "../lib/status";
 import { statusStyle } from "../lib/cityStatus";
 import { useLocale } from "../hooks/useLocale";
-import { bankDistance, gaugeComparison, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
+import { bankDistance, bankReadingText, gaugeComparison, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
 
 const mapActions: Record<StatusLevel, { th: string; en: string }> = {
   critical: { th: "ประสานเวรทันที", en: "Duty response now" },
@@ -39,7 +39,7 @@ export function SituationHeadline({ reading: h, source, tier, onFocus, onOpenCam
     ? `${th ? "วัด" : "Observed"} ${gaugeObservationTime(gauge.observedAt, lang)} ICT · ${gaugeSource(source, lang)}${snapshot}`
     : h.freshness;
   const title = measured
-    ? `${label} · ${[distance.value, distance.relation].filter(Boolean).join(" ")}`
+    ? `${label} · ${bankReadingText(gauge.diffFromBank, lang)}`
     : h.headline;
   const trend = gauge && gaugeTrend(gauge, lang);
   const comparison = gauge && gaugeComparison(gauge, lang);
@@ -63,7 +63,7 @@ export function SituationHeadline({ reading: h, source, tier, onFocus, onOpenCam
       </p>
       <div aria-live="polite" aria-atomic="true">
         <p className="situation-headline__title">{measured ? label : title}</p>
-        {measured && <p className="situation-headline__reading"><strong>{distance.value}</strong> {distance.relation} · {trend}</p>}
+        {measured && <p className="situation-headline__reading"><strong>{bankReadingText(gauge.diffFromBank, lang)}</strong> · {trend}</p>}
         <p className="situation-headline__age">{clock}</p>
       </div>
       {!measured && <p className="situation-headline__detail num">{h.detail}</p>}

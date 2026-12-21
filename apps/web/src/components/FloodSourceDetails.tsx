@@ -1,5 +1,5 @@
 import "../styles/flood-sources.css";
-import { floodSourceStatus, type FloodSource, type FloodSourceCoverage, type FloodSourceState } from "@nst/shared";
+import { OPERATIONAL_OBSERVATION_MAX_MIN, floodSourceStatus, type FloodSource, type FloodSourceCoverage, type FloodSourceState } from "@nst/shared";
 
 const LABELS = {
   river: ["River gauges", "สถานีระดับน้ำ"],
@@ -22,11 +22,12 @@ export function FloodSourceLine({ source, coverage, now, thai = false, details =
   { source: FloodSource; coverage: FloodSourceCoverage; now: number; thai?: boolean; details?: boolean | "unavailable"; includeLabel?: boolean }) {
   const lang = thai ? 1 : 0;
   const { state, usable, total, oldestMinutes } = floodSourceStatus(coverage, now);
-  const showCoverage = total > 0 && state !== "simulated" && state !== "unavailable";
+  const showCoverage = total > 0 && state !== "simulated" && state !== "checking";
+  const hours = OPERATIONAL_OBSERVATION_MAX_MIN / 60;
   return <div className="flood-source-line">
     {includeLabel && <strong>{LABELS[source][lang]} · </strong>}
     <span>{STATES[state][lang]}</span>
-    {showCoverage && <span> · {usable}/{total} {thai ? "สถานีมีข้อมูลใช้ได้ใน 2 ชม." : "stations with usable data within 2 h"}</span>}
+    {showCoverage && <span> · {thai ? `${usable} จาก ${total} สถานีมีข้อมูลใช้ได้ใน ${hours} ชม.` : `${usable} of ${total} stations have usable data within ${hours} h`}</span>}
     {showCoverage && oldestMinutes != null && <span> · {thai ? `เก่าสุด ${oldestMinutes} นาที` : `oldest ${oldestMinutes} min`}</span>}
     {(details === true || (details === "unavailable" && state === "unavailable")) && coverage.note && <small className="flood-source-note">{coverage.note}</small>}
   </div>;
