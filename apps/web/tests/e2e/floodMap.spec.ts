@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
+import { mkdirSync } from "node:fs";
 
 const clock = new Date("2026-12-20T18:18:00Z");
 const waterPath = "**/api/water/gauges?**";
@@ -27,7 +28,7 @@ test("renders the real terrain bundle and keeps station observation age separate
   await page.getByRole("button", { name: "English" }).click();
   await tile;
   await expect(page.locator(".maplibregl-canvas")).toBeVisible();
-  await expect(page.getByLabel("Flood data sources")).toContainText("1/3 stations");
+  await expect(page.getByLabel("Flood data sources")).toContainText("1 of 3 stations");
   await page.getByText("Select a station to inspect", { exact: true }).click();
   await page.getByRole("combobox", { name: "Station", exact: true }).selectOption("river:PTTEP3");
   await expect(page.getByText("11 cm below bank", { exact: false })).toBeVisible();
@@ -47,7 +48,14 @@ for (const [width, height] of [[390, 844], [1024, 768], [1440, 900]] as const) {
     await page.getByRole("link", { name: "แผนที่ภูมิประเทศและน้ำท่วม" }).click();
     await page.getByRole("button", { name: "English" }).click();
     await page.getByRole("button", { name: "Scenario" }).click();
+    await expect(page.locator(".flood-map-caption")).toContainText("Simulated water level");
+    await expect(page.getByRole("button", { name: "Scenario" })).toHaveCSS("background-color", "rgb(164, 228, 243)");
     await expect(page.getByText("9,237 of 18,359 survey points below the selected level")).toBeVisible({ timeout: 20_000 });
+    const dir = process.env.NST_DESK_ARTIFACT_DIR;
+    if (dir) {
+      mkdirSync(dir, { recursive: true });
+      await page.screenshot({ path: `${dir}/map-scenario-${width}.png` });
+    }
     await page.getByRole("checkbox", { name: "Terrain" }).uncheck();
     const requests: string[] = [];
     page.on("request", request => {

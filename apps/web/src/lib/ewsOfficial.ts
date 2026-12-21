@@ -50,6 +50,7 @@ export interface EwsAlertState {
   /** Stations the authority has raised above normal, highest tier first. */
   alerting: EwsStation[];
   maxTier: EwsTier;
+  previousAlert?: EwsStation;
 }
 
 /**
@@ -62,7 +63,20 @@ export function ewsAlertState(stations: readonly EwsStation[] | undefined | null
   const recent = (stations ?? []).filter(s => !s.stale && isCurrentObservation(s.observedAt, now));
   const list = recent.filter(hasDwrClassification);
   const alerting = list.filter(s => s.status >= 1 && s.status <= 3).sort((a, b) => b.status - a.status);
-  return { checked: list.length, recentReports: recent.length, alerting, maxTier: (alerting[0]?.status ?? 0) as EwsTier };
+  const previousAlert = (stations ?? []).filter(s => hasDwrClassification(s) && s.status > 0 && Date.parse(s.observedAt) <= now)
+    .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  return { checked: list.length, recentReports: recent.length, alerting, maxTier: (alerting[0]?.status ?? 0) as EwsTier, previousAlert };
+}
+
+function retainedWarning(state: EwsAlertState, thai: boolean) {
+  const station = state.alerting[0] ?? state.previousAlert;
+  if (!station) return "";
+  const clock = new Date(station.observedAt).toLocaleString(thai ? "th-TH" : "en-GB", {
+    timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short",
+  });
+  return thai
+    ? ` · เคยมีสถานะ${EWS_TIER_TH[station.status as EwsTier]} ที่ ${station.name} เมื่อ ${clock} ICT`
+    : ` · Previous ${EWS_TIER_EN[station.status as EwsTier]} alert at ${station.name}, ${clock} ICT`;
 }
 
 /**
@@ -76,29 +90,31 @@ export function ewsStatusLine(
   state: EwsAlertState,
   options: { fromSnapshot?: boolean } = {},
 ): string {
+  if (options.fromSnapshot) {
+    return `ยังยืนยันสถานะเตือนล่าสุดจาก DWR ไม่ได้${retainedWarning(state, true) || (state.checked ? ` · ไม่พบประกาศในข้อมูลที่เก็บไว้ (${state.checked} สถานี)` : "")}`;
+  }
   if (state.checked === 0) {
-    return state.recentReports ? "ยังยืนยันสถานะเตือน DWR ไม่ได้ — รายงานล่าสุดไม่มีสถานะที่ใช้ได้" : "ยังยืนยันสถานะเตือน DWR ไม่ได้ — ไม่มีรายงานล่าสุด (ไม่ใช่การไม่มีประกาศ)";
+    const reason = state.recentReports ? "รายงานล่าสุดไม่มีสถานะที่ใช้ได้" : "ไม่มีรายงานล่าสุด";
+    return `ยังยืนยันสถานะเตือน DWR ไม่ได้ · ${reason}${retainedWarning(state, true)}`;
   }
-  const snapshot = options.fromSnapshot ? " · จากสแนปช็อตล่าสุด ไม่ใช่ข้อมูลสด" : "";
   if (state.maxTier >= 1) {
-    return `DWR ประกาศเตือน ${state.alerting.length} สถานี — ระดับ${EWS_TIER_TH[state.maxTier]}${snapshot}`;
+    return `DWR ประกาศเตือน ${state.alerting.length} สถานี — ระดับ${EWS_TIER_TH[state.maxTier]}`;
   }
-  return `ไม่มีประกาศเตือนจาก DWR ขณะนี้ (ตรวจ ${state.checked} สถานีที่มีรายงานปัจจุบัน${snapshot})`;
+  return `ไม่มีประกาศเตือนจาก DWR ขณะนี้ (ตรวจ ${state.checked} สถานีที่มีรายงานปัจจุบัน)`;
 }
 
-/** The same statement in English, for the English summary. */
-export function ewsStatusLineEn(
-  state: EwsAlertState,
-  options: { fromSnapshot?: boolean } = {},
-): string {
+export function ewsStatusLineEn(state: EwsAlertState, options: { fromSnapshot?: boolean } = {}): string {
+  if (options.fromSnapshot) {
+    return `Latest DWR alert status unconfirmed${retainedWarning(state, false) || (state.checked ? ` · No alert in the retained record (${state.checked} stations)` : "")}`;
+  }
   if (state.checked === 0) {
-    return state.recentReports ? "DWR warning state cannot be confirmed — recent reports lack a usable classification" : "DWR warning state cannot be confirmed — no recent station reports";
+    const reason = state.recentReports ? "recent reports lack a usable classification" : "no recent station reports";
+    return `DWR warning state cannot be confirmed · ${reason}${retainedWarning(state, false)}`;
   }
-  const snapshot = options.fromSnapshot ? ", from the last-good snapshot rather than live" : "";
   if (state.maxTier >= 1) {
-    return `DWR has declared an alert on ${state.alerting.length} station(s) — tier ${EWS_TIER_EN[state.maxTier]}${snapshot}`;
+    return `DWR has declared an alert on ${state.alerting.length} station(s) — tier ${EWS_TIER_EN[state.maxTier]}`;
   }
-  return `No declared DWR alert among current reporting stations — ${state.checked} checked${snapshot}`;
+  return `No declared DWR alert among current reporting stations — ${state.checked} checked`;
 }
 
 export interface EwsWaterRow {

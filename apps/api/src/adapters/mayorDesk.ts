@@ -1,4 +1,4 @@
-import { gaugeTrendLabel } from "@nst/shared";
+import { bankReadingText, gaugeTrendLabel, qualifyRetainedDwr } from "@nst/shared";
 /**
  * The mayor's desk — one screen, most important first.
  *
@@ -154,8 +154,8 @@ export function riverPart(
     .filter(x => x.freeboard != null)
     .sort((a, b) => (a.freeboard as number) - (b.freeboard as number));
   const ungraded = current.length - graded.length;
-  const coverage = `${graded.length}/${current.length} สถานีปัจจุบันมีเกณฑ์ระยะถึงตลิ่ง`;
-  const coverageEn = `${graded.length}/${current.length} current gauges carry a bank datum`;
+  const coverage = `${graded.length} จาก ${current.length} สถานีที่รายงานล่าสุดมีค่าระดับตลิ่งให้เทียบ`;
+  const coverageEn = `${graded.length} of ${current.length} recently reporting gauges have a bank reference`;
   const ungradedNote = ungraded ? ` · อีก ${ungraded} สถานีไม่มีเกณฑ์ จึงประเมินไม่ได้` : "";
   const ungradedNoteEn = ungraded ? ` · ${ungraded} gauge(s) have no bank datum and cannot be graded` : "";
   if (!graded.length) {
@@ -166,12 +166,8 @@ export function riverPart(
   const name = `${top.g.name}${top.g.stationCode ? ` (${top.g.stationCode})` : ""}`;
   const level = riverLevel(top.freeboard);
   const trend = gaugeTrendLabel(top.g, "th");
-  const distanceEn = top.freeboard! <= 0
-    ? fmt(-top.freeboard!, 2) + " m at/above bank"
-    : fmt(top.freeboard!, 2) + " m below bank";
-  const distance = top.freeboard! <= 0
-    ? `เหนือ/ถึงตลิ่ง ${fmt(-top.freeboard!, 2)} ม.`
-    : `เหลือถึงตลิ่ง ${fmt(top.freeboard!, 2)} ม.`;
+  const distanceEn = bankReadingText(top.g.diffFromBank, "en");
+  const distance = bankReadingText(top.g.diffFromBank, "th");
   // The wording has to agree with the chip. A part chipped "watch" while its
   // line says "nothing near the bank" is the reader being told two things
   // that cannot both be true.
@@ -188,11 +184,10 @@ export function riverPart(
     headlineTh: `${name} ${distance} · ${trend}`,
     th: `${lead} · ${trend} · ${coverage}${ungradedNote}`,
     evidence: graded.slice(0, 3).map(x =>
-      `${x.g.name}${x.g.stationCode ? ` (${x.g.stationCode})` : ""} — ${x.freeboard! <= 0 ? `เหนือ/ถึงตลิ่ง ${fmt(-x.freeboard!, 2)} ม.` : `เหลือถึงตลิ่ง ${fmt(x.freeboard!, 2)} ม.`} · ${gaugeTrendLabel(x.g, "th")}`),
-    evidenceEn: graded.slice(0, 3).map(({g, freeboard}) => {
+      `${x.g.name}${x.g.stationCode ? ` (${x.g.stationCode})` : ""} — ${bankReadingText(x.g.diffFromBank, "th")} · ${gaugeTrendLabel(x.g, "th")}`),
+    evidenceEn: graded.slice(0, 3).map(({g}) => {
       const name = g.name + (g.stationCode ? " (" + g.stationCode + ")" : "");
-      const distance = freeboard! <= 0 ? fmt(-freeboard!, 2) + " m at/above bank" : fmt(freeboard!, 2) + " m below bank";
-      return name + " — " + distance + " · " + gaugeTrendLabel(g, "en");
+      return name + " — " + bankReadingText(g.diffFromBank, "en") + " · " + gaugeTrendLabel(g, "en");
     }),
     en: `${near.length ? `${near.length} gauge(s) at/near the bank — ` : level === "watch" ? "Inside 30 cm of the bank is not reached, but closest " : "No reporting gauge near the bank · closest "}${name} ${distanceEn} · ${coverageEn}${ungradedNoteEn}`,
     observedAt: top.g.observedAt,
@@ -216,8 +211,19 @@ export function officialPart(
   }
   const current = stations.filter(s => !s.stale && Number.isFinite(Date.parse(s.observedAt))
     && Date.parse(s.observedAt) <= now + 5 * 60_000 && now - Date.parse(s.observedAt) <= CURRENT_MS);
-  if (!current.length) return unavailable(OFFICIAL,
-    "ไม่มีรายงาน DWR ภายใน 2 ชม. — ยืนยันสถานะเตือนปัจจุบันไม่ได้", "No current DWR reports within 2 h — current alert status is unknown.");
+  if (!current.length) {
+    const previous = stations.filter(s => hasDwrClassification(s) && s.status > 0 && Date.parse(s.observedAt) <= now)
+      .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+    const part = unavailable(OFFICIAL, "ไม่มีรายงาน DWR ภายใน 2 ชม. — ยืนยันสถานะเตือนปัจจุบันไม่ได้", "No current DWR reports within 2 h — current alert status is unknown.");
+    if (!previous) return part;
+    const tier = previous.status === 3 ? "วิกฤติ" : previous.status === 2 ? "เตรียมพร้อม" : "เฝ้าระวัง";
+    const clock = (lang: string) => new Date(previous.observedAt).toLocaleString(lang, {
+      timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short",
+    });
+    return { ...part, observedAt: previous.observedAt,
+      th: `${part.th} · เคยมีสถานะ${tier} ที่ ${previous.name} เมื่อ ${clock("th-TH")} ICT`,
+      en: `${part.en} · Previous ${dwrTierEn(previous.status)} alert at ${previous.name}, ${clock("en-GB")} ICT` };
+  }
   const classified = current.filter(hasDwrClassification);
   if (!classified.length) return unavailable(OFFICIAL,
     "ยังยืนยันสถานะเตือน DWR ไม่ได้ — รายงานปัจจุบันไม่มีสถานะที่ใช้ได้",
@@ -256,8 +262,8 @@ export function officialPart(
   const level: DeskLevel = margin == null ? "unknown" : margin <= 0 ? "alert" : margin <= 0.5 ? "watch" : "good";
   const measured = fresh.length;
   const total = rows.length;
-  const coverage = total ? ` · ${measured}/${total} สถานีที่มีเกณฑ์รายงานภายใน 2 ชม.` : "";
-  const coverageEn = total ? ` · ${measured}/${total} stations with thresholds reported within 2 h` : "";
+  const coverage = total ? ` · ${measured} จาก ${total} สถานีที่มีเกณฑ์ รายงานภายใน 2 ชม.` : "";
+  const coverageEn = total ? ` · ${measured} of ${total} stations with thresholds reported within 2 h` : "";
   // The evidence list leads with the stations whose reading is current. A
   // station 27 days silent can be the closest to the threshold and must
   // still not come first: the reader's first line of evidence has to be a
@@ -1049,7 +1055,7 @@ export async function fetchMayorDesk(env: MayorDeskEnv = {}): Promise<Normalized
     const warningFeed = ews.status === "fulfilled" ? ews.value : undefined;
     const river = withSource(riverPart(waterFeed?.features ?? [], now), waterFeed?.meta);
     river.sourceCoverage = floodSourceCoverage(waterFeed?.features ?? [], hasRiverReading, waterFeed?.meta?.fallbackTier ?? "unavailable", waterFeed?.meta?.excludedStationCount, waterFeed?.meta?.note);
-    const official = withSource(officialPart(warningFeed?.features ?? [], now), warningFeed?.meta);
+    const official = qualifyRetainedDwr(withSource(officialPart(warningFeed?.features ?? [], now), warningFeed?.meta));
     official.sourceCoverage = floodSourceCoverage(warningFeed?.features ?? [], hasDwrClassification, warningFeed?.meta?.fallbackTier ?? "unavailable", warningFeed?.meta?.excludedStationCount, warningFeed?.meta?.note);
     const rain = withSource(rainPart(rainFeed?.features ?? [], now), rainFeed?.meta);
     rain.sourceCoverage = floodSourceCoverage(rainFeed?.features ?? [], hasRainReading, rainFeed?.meta?.fallbackTier ?? "unavailable", rainFeed?.meta?.excludedStationCount, rainFeed?.meta?.note);
@@ -1117,5 +1123,5 @@ export async function fetchMayorDesk(env: MayorDeskEnv = {}): Promise<Normalized
     await finishBackgroundWork(storeDeskAtEdge(fresh), false);
     return fresh;
   }, DESK_EDGE_TTL_S, true, canRetainDesk);
-  return {...feed, features: feed.features.map(desk => ageMayorDesk(desk, Date.now()))};
+  return {...feed, features: feed.features.map(desk => ageMayorDesk(desk, Date.now(), feed.meta.fallbackTier === "cache"))};
 }

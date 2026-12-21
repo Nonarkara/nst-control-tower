@@ -99,7 +99,8 @@ for (const width of [390,1024,1440]) {
       }
       response=partialCoverageResponse();
       const official=response.features[0].parts.find((p:{key:string})=>p.key==="official");
-      official.declared=true;official.level="alert";
+      official.declared=true;official.level="alert";official.sourceTier="live";
+      official.sourceFetchedAt=official.observedAt="2026-11-02T19:32:58Z";
       official.th="ประกาศเตือนจาก DWR ในข้อมูลทดสอบลำดับการอ่าน — ไม่ใช่ประกาศจริง";official.evidence=[];
       response.features[0].level="alert";
       response.features[0].answerTh=`${official.titleTh}: ประกาศเตือนจากหน่วยงาน — ทดสอบลำดับการอ่าน`;

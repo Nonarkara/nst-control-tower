@@ -28,3 +28,28 @@ it("keeps rain coverage and exclusions in evidence and copied brief without dupl
  expect(JSON.stringify(rain)).toBe(before);
  expect(ageMayorDesk({...desk,parts:[rain]},now+6*60_000).level).toBe("unknown");
 });
+
+it("a retained DWR warning keeps its location, observation time, and evidence in the shared brief", () => {
+  const warning: DeskPart = {
+    ...part, key: "official", kind: "official", declared: true, sourceTier: "cache",
+    th: "DWR ประกาศเตือน · บ้านทดสอบ", en: "DWR declared an alert at Test Station",
+  };
+  const snapshot = { ...desk, parts: [warning] };
+  const result = ageMayorDesk(snapshot, now);
+  expect(result.parts[0]).toMatchObject({ declared: false, level: "alert", coverageIncomplete: true, observedAt: warning.observedAt });
+  expect(result.answerTh).toContain("ยังยืนยันสถานะเตือนล่าสุดจาก DWR ไม่ได้");
+  const shared = mayorDeskText(snapshot, now);
+  expect(shared).toContain("บันทึกก่อนหน้า: DWR ประกาศเตือน · บ้านทดสอบ");
+  expect(shared).toContain("ICT · ข้อมูลเก็บล่าสุด");
+});
+
+it("a retained DWR record with no declared warnings cannot support a current all-clear", () => {
+  const noAlert: DeskPart = {
+    ...part, key: "official", kind: "official", level: "good",
+    th: "ไม่พบประกาศเตือนขณะนี้", en: "No declared DWR alert in current reporting stations",
+  };
+  const result = ageMayorDesk({ ...desk, parts: [noAlert] }, now, true);
+  expect(result.level).toBe("unknown");
+  expect(result.parts[0].th).not.toContain("ขณะนี้");
+  expect(result.parts[0].en).toContain("stations reporting at the time");
+});

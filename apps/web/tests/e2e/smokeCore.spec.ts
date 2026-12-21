@@ -424,7 +424,7 @@ test.describe("Headline language", () => {
     const card = page.getByRole("region", { name: "Right now" });
     await expect(card).toContainText("13 cm below bank · Rising", { timeout: 20_000 });
     await page.getByRole("button", { name: /Switch to Thai/ }).click();
-    await expect(card).toContainText("13 ซม. ต่ำกว่าตลิ่ง · กำลังขึ้น");
+    await expect(card).toContainText("ต่ำกว่าตลิ่ง 13 ซม. · กำลังขึ้น");
     await expect(card).toContainText("ยืนยันระดับน้ำกับเจ้าหน้าที่เวร");
     await expect(card).not.toContainText("Confirm the reading with the duty officer.");
   });

@@ -19,7 +19,6 @@
 .flood-watch section { padding-block:8px; border-bottom:1px solid var(--line); min-width:0; }
 .flood-watch section.flood-watch-main { padding:0; border:0; }
 .flood-watch-focal { display: grid; gap: var(--s-2); }
-.flood-watch-focal b { font-size: clamp(48px, 5vw, 64px); line-height: 1.1; font-variant-numeric: tabular-nums; }
 .flood-watch-verify { display:inline-flex; align-items:center; min-height:44px; }
 .flood-watch-table { overflow-x: auto; }
 .flood-watch table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
@@ -80,8 +79,7 @@
 .flood-watch .flood-watch-status--official { padding-inline: var(--s-3); border-block-width: 2px; }
 .flood-watch-focal, .flood-watch-historical { display: grid; gap: 4px; margin-block: 0 var(--s-2); }
 .flood-watch-focal p, .flood-watch-historical p { margin: 0; }
-.flood-watch-distance { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-2); }
-.flood-watch-distance b { font-size: clamp(36px, 5vw, 58px); line-height: 1.13; letter-spacing: -.045em; }
+.flood-watch-distance { font-size: clamp(24px, 3vw, 37px); font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
 .flood-watch-station { font-size: var(--text-lg); font-weight: 650; line-height: 1.35; }
 .flood-watch-clock { font-size: var(--text-sm); color: var(--ink-2); }
 .flood-watch .flood-watch-decision a.flood-watch-verify {
@@ -125,6 +123,7 @@
   .flood-watch-decision__official { border-inline-start: 0; border-top: 1px solid var(--line); padding: var(--s-3) 0 0; }
   .flood-watch .flood-watch-decision a.flood-watch-verify { width: 100%; }
   .flood-watch-utilities .flood-watch-actions { align-self: start; }
+  .flood-watch-actions > a { flex-basis: 100%; padding-block: 10px; }
   .flood-watch th, .flood-watch td { padding: var(--s-1); }
   .flood-watch-table th a { padding-block: 12px; min-height: 44px; }
 }

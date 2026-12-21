@@ -23,9 +23,9 @@ export function contourLayers(dark: boolean): LayerSpecification[] {
   const ink = dark ? "#b3c6b6" : "#38564a";
   return [
     { id: "minor-contours", type: "line", source: "contours", "source-layer": "contours", minzoom: 12,
-      filter: minorContour, paint: { "line-color": ink, "line-opacity": .42, "line-width": .6 } },
+      filter: minorContour, paint: { "line-color": ink, "line-opacity": dark ? .28 : .42, "line-width": .6 } },
     { id: "contours", type: "line", source: "contours", "source-layer": "contours",
-      filter: indexContour, paint: { "line-color": ink, "line-opacity": dark ? .62 : .58, "line-width": .8 } },
+      filter: indexContour, paint: { "line-color": ink, "line-opacity": dark ? .48 : .58, "line-width": .8 } },
     { id: "contour-labels", type: "symbol", source: "contours", "source-layer": "contours", minzoom: 11.5,
       filter: indexContour,
       layout: { "symbol-placement": "line", "symbol-spacing": 240, "text-size": 12,

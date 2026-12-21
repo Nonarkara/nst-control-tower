@@ -1,18 +1,8 @@
 export { gaugeTrendLabel as gaugeTrend } from "@nst/shared";
 import type { WaterGauge } from "@nst/shared";
 
+export { bankDistance, bankReadingText } from "@nst/shared";
 type ReadingLanguage = "th" | "en";
-
-export function bankDistance(diffFromBank: number | null, lang: ReadingLanguage) {
-  if (diffFromBank == null || !Number.isFinite(diffFromBank)) return null;
-  const thai = lang === "th";
-  if (diffFromBank === 0) return { value: thai ? "ถึงตลิ่ง" : "At bank", relation: "" };
-  const cm = Math.round(Math.abs(diffFromBank) * 100);
-  return {
-    value: cm === 0 ? (thai ? "น้อยกว่า 1 ซม." : "<1 cm") : thai ? `${cm} ซม.` : `${cm} cm`,
-    relation: diffFromBank > 0 ? (thai ? "เหนือตลิ่ง" : "above bank") : (thai ? "ต่ำกว่าตลิ่ง" : "below bank"),
-  };
-}
 
 export function gaugeObservationTime(observedAt: string, lang: ReadingLanguage) {
   if (!Number.isFinite(Date.parse(observedAt))) return lang === "th" ? "ไม่ทราบเวลาที่วัด" : "Observation time unknown";

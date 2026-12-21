@@ -13,3 +13,4 @@ export * from "./mayorDesk.js";
 export * from "./observation.js";
 export * from "./floodSources.js";
 export * from "./gaugeTrend.js";
+export * from "./bankReading.js";

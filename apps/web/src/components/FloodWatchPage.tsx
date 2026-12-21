@@ -1,9 +1,9 @@
-import { bankDistance, gaugeComparison, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
+import { bankReadingText, gaugeComparison, gaugeObservationTime, gaugeSource, gaugeTrend } from "../lib/gaugeReading";
 import { freshTimestamp } from "../lib/floodFreshness";
 import { FLOOD_BULLETIN } from "../lib/floodBulletin";
 import { useEffect, useState } from "react";
-import { floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading, isCurrentObservation } from "@nst/shared";
-import { FloodSourceDetails } from "./FloodSourceDetails";
+import { floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading, isCurrentObservation, floodSourceStatus } from "@nst/shared";
+import { FloodSourceDetails, type FloodSources } from "./FloodSourceDetails";
 import type { EwsStation, FloodOperations, RainfallStation, WaterGauge } from "@nst/shared";
 import { API_BASE } from "../lib/apiBase";
 import { useFeed } from "../hooks/useFeed";
@@ -12,7 +12,9 @@ import type { CctvCamera } from "../map/layers";
 import { CameraWaterWatch } from "./CameraWaterWatch";
 import "../styles/flood-watch.css";
 
-const date = (s: string | null | undefined) => s && Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "ไม่มีเวลาอ้างอิง";
+const date = (s: string | null | undefined, lang: "th" | "en" = "th") =>
+  s && Number.isFinite(Date.parse(s)) ? gaugeObservationTime(s, lang) + " ICT"
+    : lang === "th" ? "ไม่มีเวลาอ้างอิง" : "Time unavailable";
 const mm = (n: number | null | undefined) => n != null && Number.isFinite(n) ? n.toFixed(1) : "—";
 const metres = (n: number | null | undefined) => n != null && Number.isFinite(n) ? n.toFixed(2) : "—";
 export const observationAgeMinutes = (s: string, now: number): number | "—" => {
@@ -56,10 +58,14 @@ export function selectForBriefing(gauges: WaterGauge[], rain: RainfallStation[],
   };
 }
 
-function brief(data: FloodOperations, now: number, ews?: { status: string; stations: EwsWaterRow[] }) {
+function brief(data: FloodOperations, now: number, sources: FloodSources, ews?: { status: string; stations: EwsWaterRow[] }) {
   const gauges = selectForBriefing(data.gauges, data.rain, now).gauges.slice(0, 5);
   const rain = wettest(data.rain).slice(0, 4);
-  const freshWater = current(data.gauges, now).filter(hasRiverReading).length; const freshRain = current(data.rain, now).filter(hasRainReading).length;
+  const coverage = (kind: "river" | "rain") => {
+    const { usable, total, state } = floodSourceStatus(sources[kind], now);
+    return total ? `${usable} จาก ${total} สถานีมีข้อมูลภายใน 2 ชม.${state === "retained" ? " · ข้อมูลเก็บล่าสุด" : ""}`
+      : "ไม่มีข้อมูลสถานีให้ตรวจสอบ";
+  };
   // The official warning state comes first: it is the only statement on this
   // page that carries the authority's own judgement, and the mayor must not
   // have to infer it from a table of levels.
@@ -67,7 +73,7 @@ function brief(data: FloodOperations, now: number, ews?: { status: string; stati
     ews.status,
     ...ews.stations.map(r => `• ${r.station.name} (${r.station.amphoe}) ระดับน้ำ ${r.level.toFixed(2)} ม. · เกณฑ์เตือน DWR ${r.alertLevel.toFixed(2)} ม. · ${r.margin <= 0 ? `ถึง/เกินเกณฑ์ ${Math.abs(r.margin).toFixed(2)} ม.` : `เหลือ ${r.margin.toFixed(2)} ม.`} · วัด ${date(r.station.observedAt)} (${observationAgeMinutes(r.station.observedAt, now)} นาที${r.current ? "" : " · ล้าสมัย"})`),
   ] : [];
-  return ["บันทึกเฝ้าระวังน้ำท่วมเพื่อประกอบการตัดสินใจ — เทศบาลนครนครศรีธรรมราช", `จัดทำ ${new Date(now).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })} · ข้อมูลประมวลผล ${data.generatedAt}`, "ไม่ใช่ประกาศราชการ และไม่ใช่การคาดการณ์น้ำท่วมรายถนน", `${FLOOD_BULLETIN.title} ออก ${date(FLOOD_BULLETIN.issuedAt)}: ${FLOOD_BULLETIN.summary}`, `ต้องตรวจประกาศรอบใหม่หลัง ${date(FLOOD_BULLETIN.recheckAt)} ที่ ${FLOOD_BULLETIN.source}`, "", ...ewsLines, ...(ewsLines.length ? [""] : []), `สถานีที่รายงานภายใน 2 ชม.: น้ำ ${freshWater}/${data.gauges.length} · ฝน ${freshRain}/${data.rain.length} (ที่เหลือเก่ากว่านั้น แสดงพร้อมอายุของการวัด)`, "", "ข้อสังเกตจากสถานี (ปริมาณฝนสะสม 24 ชั่วโมง ไม่ใช่ฝนที่จะตกเพิ่ม):", ...(rain.length ? [] : ["• ไม่มีข้อมูลสถานีฝนเลย — ประเมินไม่ได้"]), ...rain.map(r => `• ${r.name} (${r.amphoe}) ${mm(r.rain24h)} มม./24 ชม. · วัด ${date(r.observedAt)} (${observationAgeMinutes(r.observedAt, now)} นาที${isStale(r.observedAt, now) ? " · ล้าสมัย" : ""})`), "", "จุดติดตามระดับน้ำ:", ...(gauges.length ? [] : ["• ไม่มีข้อมูลสถานีน้ำเลย — ประเมินไม่ได้"]), ...gauges.map(g => `• ${g.name} ${g.stationCode ?? ""}: ${freeboard(g) == null ? "ไม่ทราบระยะถึงตลิ่ง" : freeboard(g)! <= 0 ? `เหนือ/ถึงตลิ่ง ${metres(-freeboard(g)!)} ม.` : `เหลือถึงตลิ่ง ${metres(freeboard(g))} ม.`} · ${gaugeTrend(g, "th")} · ${gaugeSource(data.waterMeta.source, "th")} · วัด ${date(g.observedAt)} (${observationAgeMinutes(g.observedAt, now)} นาที${isStale(g.observedAt, now) ? " · ล้าสมัย" : ""})`), "", `แบบจำลองฝนล่วงหน้า (ไม่ใช่ฝนตรวจวัด) ดึงเมื่อ ${date(data.weatherFetchedAt)}${!freshTimestamp(data.weatherFetchedAt, now, 30 * 60_000) ? " — ข้อมูลล้าหลัง/ขาด ไม่ใช้เป็นพยากรณ์ปัจจุบัน" : ""}:`, ...data.weather.map(p => `• ${p.nameTh}: 6 ชม. ${mm(p.rain6hMm)} / 12 ชม. ${mm(p.rain12hMm)} / 24 ชม. ${mm(p.rain24hMm)} มม. · สูงสุดรายชั่วโมง ${mm(p.peakHourMm)} มม. เวลา ${date(p.peakAt)}`), "", `ดัชนีฝนก่อนหน้า FloodDash: ${data.context.wetness ? `${data.context.wetness.band}, API ${data.context.wetness.api} (ดัชนี ไม่ใช่ค่าความชื้นดินตรวจวัด)` : "ไม่มีข้อมูล"}`, "ภูมิประเทศ: ต้นน้ำท่าดีฝั่งตะวันออกเขาหลวง–คีรีวง/ลานสกา → คลองเข้าเมือง → ปากนคร/อ่าวไทย; ลุ่มน้ำตาปีและคลองกลายแยกจากเส้นทางนี้ ห้ามบวกน้ำข้ามสันปันน้ำ", "ข้อเสนอการปฏิบัติ: จัดเวรติดตามต้นน้ำ–คลองในเมือง–ทางออกทะเล; ตรวจเครื่องสูบ ทางระบาย จุดอุดตัน และเส้นทางเข้าถึงกลุ่มเปราะบาง; ยืนยันระดับใกล้ตลิ่งกับเจ้าหน้าที่ก่อนตัดสินใจ; ไม่ใช้ภาพมืดหรือการไม่มีสัญญาณ CV เป็นหลักฐานว่าปลอดภัย", `ช่องว่างข้อมูล: ${data.gaps.join("; ") || "ตรวจเวลาอ้างอิงแต่ละแหล่งด้านล่าง"}`, "ติดตามประกาศ อต. 1182 / ปภ. 1784 / อปท. ในพื้นที่", "https://www.tmd.go.th/warning-and-events/warning-storm", "https://nakhonsithammarat.thaiwater.net/wl", "https://flood.nonarkara.org/", "https://nst.nonarkara.org/flood-ops"].join("\n");
+  return ["บันทึกเฝ้าระวังน้ำท่วมเพื่อประกอบการตัดสินใจ — เทศบาลนครนครศรีธรรมราช", `จัดทำ ${new Date(now).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })} · ข้อมูลประมวลผล ${date(data.generatedAt)}`, "ไม่ใช่ประกาศราชการ และไม่ใช่การคาดการณ์น้ำท่วมรายถนน", now < Date.parse(FLOOD_BULLETIN.recheckAt) ? `${FLOOD_BULLETIN.title} ออก ${date(FLOOD_BULLETIN.issuedAt)} · ${FLOOD_BULLETIN.summary}` : `ประกาศอ้างอิง ${date(FLOOD_BULLETIN.issuedAt)} หมดรอบแล้ว · ตรวจประกาศล่าสุดจากกรมอุตุนิยมวิทยา`, `ต้องตรวจประกาศรอบใหม่หลัง ${date(FLOOD_BULLETIN.recheckAt)} ที่ ${FLOOD_BULLETIN.source}`, "", ...ewsLines, ...(ewsLines.length ? [""] : []), `ระดับน้ำ · ${coverage("river")}`, `ฝน · ${coverage("rain")}`, "", "ข้อสังเกตจากสถานี (ปริมาณฝนสะสม 24 ชั่วโมง ไม่ใช่ฝนที่จะตกเพิ่ม):", ...(rain.length ? [] : ["• ไม่มีข้อมูลสถานีฝนเลย — ประเมินไม่ได้"]), ...rain.map(r => `• ${r.name} (${r.amphoe}) ${mm(r.rain24h)} มม./24 ชม. · วัด ${date(r.observedAt)} (${observationAgeMinutes(r.observedAt, now)} นาที${isStale(r.observedAt, now) ? " · ล้าสมัย" : ""})`), "", "จุดติดตามระดับน้ำ:", ...(gauges.length ? [] : ["• ไม่มีข้อมูลสถานีน้ำเลย — ประเมินไม่ได้"]), ...gauges.map(g => `• ${g.name} ${g.stationCode ?? ""}: ${bankReadingText(g.diffFromBank, "th")} · ${gaugeTrend(g, "th")} · ${gaugeSource(data.waterMeta.source, "th")} · วัด ${date(g.observedAt)} (${observationAgeMinutes(g.observedAt, now)} นาที${isStale(g.observedAt, now) ? " · ล้าสมัย" : ""})`), "", `แบบจำลองฝนล่วงหน้า (ไม่ใช่ฝนตรวจวัด) ดึงเมื่อ ${date(data.weatherFetchedAt)}${!freshTimestamp(data.weatherFetchedAt, now, 30 * 60_000) ? " — ข้อมูลล้าหลัง/ขาด ไม่ใช้เป็นพยากรณ์ปัจจุบัน" : ""}:`, ...(freshTimestamp(data.weatherFetchedAt, now, 30 * 60_000) ? data.weather : []).map(p => `• ${p.nameTh}: 6 ชม. ${mm(p.rain6hMm)} / 12 ชม. ${mm(p.rain12hMm)} / 24 ชม. ${mm(p.rain24hMm)} มม. · สูงสุดรายชั่วโมง ${mm(p.peakHourMm)} มม. เวลา ${date(p.peakAt)}`), "", `ดัชนีฝนก่อนหน้า FloodDash: ${data.context.wetness ? `${data.context.wetness.band}, API ${data.context.wetness.api} (ดัชนี ไม่ใช่ค่าความชื้นดินตรวจวัด)` : "ไม่มีข้อมูล"}`, "ภูมิประเทศ: ต้นน้ำท่าดีฝั่งตะวันออกเขาหลวง–คีรีวง/ลานสกา → คลองเข้าเมือง → ปากนคร/อ่าวไทย; ลุ่มน้ำตาปีและคลองกลายแยกจากเส้นทางนี้ ห้ามบวกน้ำข้ามสันปันน้ำ", "ข้อเสนอการปฏิบัติ: จัดเวรติดตามต้นน้ำ–คลองในเมือง–ทางออกทะเล; ตรวจเครื่องสูบ ทางระบาย จุดอุดตัน และเส้นทางเข้าถึงกลุ่มเปราะบาง; ยืนยันระดับใกล้ตลิ่งกับเจ้าหน้าที่ก่อนตัดสินใจ; ไม่ใช้ภาพมืดหรือการไม่มีสัญญาณ CV เป็นหลักฐานว่าปลอดภัย", `ช่องว่างข้อมูล: ${data.gaps.join("; ") || "ตรวจเวลาอ้างอิงแต่ละแหล่งด้านล่าง"}`, "ติดตามประกาศ อต. 1182 / ปภ. 1784 / อปท. ในพื้นที่", "https://www.tmd.go.th/warning-and-events/warning-storm", "https://nakhonsithammarat.thaiwater.net/wl", "https://flood.nonarkara.org/", "https://nst.nonarkara.org/flood-ops"].join("\n");
 }
 
 export default function FloodWatchPage() {
@@ -107,8 +113,6 @@ export default function FloodWatchPage() {
     ?? priority(freshWater).find(g => freeboard(g) != null) ?? gauges[0];
   const margin = highest ? freeboard(highest) : null;
   const historical = highest && isStale(highest.observedAt, now);
-  const distanceTh = highest && bankDistance(highest.diffFromBank, "th");
-  const distanceEn = highest && bankDistance(highest.diffFromBank, "en");
   const waterSource = gaugeSource(data?.waterMeta.source, english ? "en" : "th");
   const waterRetained = retainedBriefing || data?.waterMeta.fallbackTier === "cache";
   const ewsAlert = ewsAlertState(ewsFeed.data, now);
@@ -117,6 +121,7 @@ export default function FloodWatchPage() {
   const ewsOld = ewsRows.filter(r => !r.current);
   const ewsSoil = ewsSoilState(ewsFeed.data, 3, now);
   const ewsFromSnapshot = ewsFeed.retained || ewsFeed.fallbackTier === "cache";
+  const activeOfficialWarning = !ewsFromSnapshot && ewsAlert.maxTier >= 1;
   const ewsStatus = ewsStatusLine(ewsAlert, { fromSnapshot: ewsFromSnapshot });
   const ewsStatusEn = ewsStatusLineEn(ewsAlert, { fromSnapshot: ewsFromSnapshot });
   const comparison = highest && gaugeComparison(highest, english ? "en" : "th");
@@ -127,8 +132,9 @@ export default function FloodWatchPage() {
       : stale
         ? "ข้อมูลขาดช่วง/กำลังโหลด — ยังสรุปสถานการณ์ไม่ได้"
         : "ติดตามสถานีและฝนต่อเนื่อง — ไม่มีสัญญาณไม่เท่ากับปลอดภัย";
-  const status = <div className={`flood-watch-status ${near.length || ewsAlert.maxTier >= 1 ? "flood-watch-status--watch" : ""} ${ewsAlert.maxTier >= 1 ? "flood-watch-status--official" : ""}`} role="status"><strong>{ewsAlert.maxTier >= 1 ? ewsStatus : nearStatus}</strong>{ewsAlert.maxTier >= 1 && <span>{nearStatus}</span>}{ewsAlert.maxTier < 1 && <span className="flood-watch-official">{ewsStatus}</span>}{near.length > 0 && stale && <span>ข้อมูลบางแหล่งขาดช่วง — ไม่ลบล้างระดับน้ำที่ตรวจวัดได้ / Incomplete coverage does not cancel observed near-bank water.</span>}<small>{ewsFeed.fallbackTier === "unavailable" ? "DWR ไม่พร้อม · ระบบจะลองใหม่" : `DWR ดึงข้อมูล ${date(ewsFeed.loadedAt)}`}</small></div>;
-  return <main className="flood-watch" lang="th">
+  const status = <div className={`flood-watch-status ${near.length || activeOfficialWarning ? "flood-watch-status--watch" : ""} ${activeOfficialWarning ? "flood-watch-status--official" : ""}`} role="status"><strong>{activeOfficialWarning ? ewsStatus : nearStatus}</strong>{activeOfficialWarning && <span>{nearStatus}</span>}{!activeOfficialWarning && <span className="flood-watch-official">{ewsStatus}</span>}{near.length > 0 && stale && <span>ข้อมูลบางแหล่งขาดช่วง — ไม่ลบล้างระดับน้ำที่ตรวจวัดได้ / Incomplete coverage does not cancel observed near-bank water.</span>}<small>{ewsFeed.fallbackTier === "unavailable" ? "DWR ไม่พร้อม · ระบบจะลองใหม่" : `DWR ดึงข้อมูล ${date(ewsFeed.loadedAt)}`}</small></div>;
+  useEffect(() => { document.documentElement.lang = english ? "en" : "th"; }, [english]);
+  return <main className="flood-watch" lang={english ? "en" : "th"}>
     <header className="flood-watch-head">
       <a href="/" aria-label="NST · กลับแผนที่เมือง">← {english ? "Map" : "แผนที่"}</a>
       <h1 lang={english ? "en" : "th"}>{english ? "Flood Watch · NST" : "เฝ้าระวังต้นน้ำ · นครศรีฯ"}</h1>
@@ -137,21 +143,20 @@ export default function FloodWatchPage() {
         {english ? "ไทย" : "EN"}
       </button>
     </header>
-    {ewsAlert.maxTier >= 1 && status}
-    {english && ewsAlert.maxTier < 1 && status}
+    {!english && activeOfficialWarning && status}
     {!english && <section className="flood-watch-decision" aria-label="สถานีที่ต้องตรวจยืนยัน">
       <div className="flood-watch-decision__reading">
-        {highest && distanceTh ? <>
-          <h2>{historical ? "ค่าที่เคยวัด" : "ระยะจากตลิ่ง"}{highest.stationCode && ` · ${highest.stationCode}`}</h2>
-          <div className={historical ? "flood-watch-gap flood-watch-historical" : "flood-watch-focal"}>
-            <p className="flood-watch-distance"><b>{distanceTh.value}</b> <strong>{distanceTh.relation}</strong></p>
-            <p className="flood-watch-station">{highest.name} <span>· {gaugeTrend(highest, "th")}</span></p>
+        {highest && margin != null ? <>
+          <h2 className="flood-watch-station">{highest.name}{highest.stationCode && ` · ${highest.stationCode}`}</h2>
+          <div className={historical ? "flood-watch-historical" : "flood-watch-focal"}>
+            <p className="flood-watch-distance">{bankReadingText(highest.diffFromBank, "th")}</p>
+            <p>{gaugeTrend(highest, "th")}</p>
             <p className="flood-watch-clock">
-              วัด {gaugeObservationTime(highest.observedAt, "th")} น. · {observationAgeMinutes(highest.observedAt, now)} นาทีที่แล้ว
-              {historical && " · ล้าสมัย"}<br />
+              วัด {date(highest.observedAt)} · {observationAgeMinutes(highest.observedAt, now)} นาทีที่แล้ว
+              {historical && " · ค่าที่เคยวัด"}<br />
               {waterSource}{waterRetained && " · ข้อมูลเก็บล่าสุด"}
-              {Number.isFinite(highest.levelMsl) && <> · <span className="flood-watch-unit">ระดับ {metres(highest.levelMsl)} ม.</span></>}
-              {Number.isFinite(highest.bankMsl) && <> · <span className="flood-watch-unit">ตลิ่ง {metres(highest.bankMsl)} ม.</span></>}
+              {Number.isFinite(highest.levelMsl) && <> · <span className="flood-watch-unit">ผิวน้ำ {metres(highest.levelMsl)} ม. MSL</span></>}
+              {Number.isFinite(highest.bankMsl) && <> · <span className="flood-watch-unit">ตลิ่ง {metres(highest.bankMsl)} ม. MSL</span></>}
             </p>
           </div>
         </> : <h2>ระยะถึงตลิ่งยังยืนยันไม่ได้</h2>}
@@ -159,36 +164,39 @@ export default function FloodWatchPage() {
       </div>
       <div className="flood-watch-decision__official">
         <h2>สถานะเตือนและพื้นที่เฝ้าระวัง</h2>
-        {ewsAlert.maxTier < 1 && status}
+        {!activeOfficialWarning && status}
         <p className="flood-watch-intro">ข้อมูลประกอบการจัดเวร · ไม่ใช่ประกาศราชการ<br />ยังระบุเวลาและความลึกของน้ำท่วมรายถนนไม่ได้</p>
       </div>
     </section>}
     <div className="flood-watch-utilities">
       <details className="flood-watch-source-detail">
         <summary>{english ? "Data sources" : "แหล่งข้อมูล"}</summary>
-        <p>{english
-          ? `Briefing generated ${date(data?.generatedAt)} ICT · observations within 2 h: water ${freshWater.length}/${data?.gauges.length ?? 0}, rain ${freshRain.length}/${data?.rain.length ?? 0}`
-          : `ประมวลผล ${date(data?.generatedAt)} · น้ำ ${freshWater.length}/${data?.gauges.length ?? 0} และฝน ${freshRain.length}/${data?.rain.length ?? 0} สถานีอายุไม่เกิน 2 ชม.`}</p>
+        <p>{english ? "Briefing generated" : "ประมวลผล"} {date(data?.generatedAt, english ? "en" : "th")}</p>
+        <p>{english ? "FloodDash context" : "ข้อมูลประกอบจาก FloodDash"} · {
+          data?.context.wetness || data?.context.rainTrend || data?.context.tmd
+            ? `${english ? "Retrieved" : "ดึงข้อมูล"} ${date(data.context.fetchedAt, english ? "en" : "th")}`
+            : english ? "Unavailable" : "ไม่พร้อม"
+        }{data?.context.errors.length ? (english ? " · Some context missing" : " · ข้อมูลบางส่วนไม่พร้อม") : ""}</p>
         {comparison && <p>{comparison}</p>}
-        <FloodSourceDetails sources={floodSources} now={now} thai={!english} details />
+        <FloodSourceDetails sources={floodSources} now={now} thai={!english} />
       </details>
       <div className="flood-watch-actions">
         <a href="/flood-map">{english ? "Terrain and flood map" : "แผนที่ภูมิประเทศและน้ำท่วม"}</a>
-        <button aria-label="ปรับปรุงข้อมูล" onClick={() => { feed.refetch(); ewsFeed.refetch(); }}>{english ? "Refresh" : "ปรับปรุง"}</button>
-        <button aria-label="คัดลอกส่งต่อให้นายกฯ" disabled={!data} onClick={async () => {
+        <button aria-label={english ? "Refresh data" : "ปรับปรุงข้อมูล"} onClick={() => { feed.refetch(); ewsFeed.refetch(); }}>{english ? "Refresh" : "ปรับปรุง"}</button>
+        <button aria-label={english ? "Copy Thai brief" : "คัดลอกส่งต่อให้นายกฯ"} disabled={!data} onClick={async () => {
           try {
-            await navigator.clipboard.writeText(brief(data!, now, { status: ewsStatus, stations: ewsRows.slice(0, 3) }));
+            await navigator.clipboard.writeText(brief(data!, now, floodSources, { status: ewsStatus, stations: ewsRows.slice(0, 3) }));
             setCopy("คัดลอกบันทึกพร้อมเวลาและแหล่งข้อมูลแล้ว");
           } catch {
             setCopy("คัดลอกไม่ได้ — ใช้พิมพ์ / บันทึก PDF");
           }
         }}>{english ? "Copy Thai brief" : "คัดลอก"}</button>
-        <button aria-label="พิมพ์ / PDF" onClick={() => window.print()}>{english ? "Print" : "พิมพ์"}</button>
+        <button aria-label={english ? "Print or save PDF" : "พิมพ์ / PDF"} onClick={() => window.print()}>{english ? "Print" : "พิมพ์"}</button>
       </div>
     </div>
     {copy && <p role="status">{copy}</p>}
     {english && <section lang="en" aria-label="English operational summary">
-      <h2>Water, rain and the next action</h2>
+      <h2>Station evidence · Nakhon Si Thammarat</h2>
       <p><strong>{currentNear.length
         ? `${currentNear.length} current station(s) within 0.30 m of the bank or above it. Verify with local officers now.`
         : historicalNear
@@ -197,7 +205,7 @@ export default function FloodWatchPage() {
             ? "Incomplete observations — current flood conditions cannot be established."
             : "Keep checking water levels and rainfall. No signal does not mean safe."}</strong></p>
       {highest && margin != null && <p>
-        {historical ? "Last recorded reading: " : ""}{highest.name} · {highest.stationCode} · {margin === 0 ? "at the bank reference" : `${distanceEn?.value} ${margin < 0 ? "above" : "below"} the bank reference`}
+        {historical ? "Last recorded reading: " : ""}{highest.name} · {highest.stationCode} · {bankReadingText(highest.diffFromBank, "en")}
         {" · "}{gaugeTrend(highest, "en")}
         {" · Observed "}{gaugeObservationTime(highest.observedAt, "en")}{" ICT"}{historical ? " · stale" : ""}
         {" · "}{waterSource}{waterRetained && " · retained"}
@@ -205,15 +213,15 @@ export default function FloodWatchPage() {
       <p>Province-wide station screening, not a street flood forecast. The 0.30 m margin is a local review policy, not an official warning threshold. Not all provincial rivers flow into the city.</p>
       <p><strong>Official DWR early warning — {ewsStatusEn}</strong> The alert tier and each station's alert level are DWR's own: they are neither the local 0.30 m review policy nor a distance to bank, and they cover village stations the river gauges do not.</p>
       {ewsRows.length > 0 && <><h3>DWR water-level stations · each station against DWR's own alert level</h3><div className="flood-watch-table"><table><thead><tr><th>Station</th><th>Level (m)</th><th>DWR alert (m)</th><th>Margin</th><th>Observed</th></tr></thead><tbody>{ewsRows.slice(0, 10).map(r => <tr key={r.station.id}><th>{r.station.name}<small>{r.station.amphoe}</small></th><td>{r.level.toFixed(2)}</td><td>{r.alertLevel.toFixed(2)}</td><td className={r.margin <= 0 ? "flood-watch-alert" : undefined}>{r.margin <= 0 ? `at/over ${Math.abs(r.margin).toFixed(2)} m` : `${r.margin.toFixed(2)} m`}</td><td>{date(r.station.observedAt)}<small>{observationAgeMinutes(r.station.observedAt, now)} min{r.current ? "" : " · stale"}</small></td></tr>)}</tbody></table></div></>}
-      <h3>Observed water · metres below bank (negative = above bank)</h3>
-      <div className="flood-watch-table"><table><thead><tr><th>Station</th><th>To bank (m)</th><th>Trend</th><th>Observed (source time)</th></tr></thead><tbody>{gauges.slice(0, 10).map(g => <tr key={g.id}><th>{g.name}<small>{g.stationCode}</small></th><td>{metres(freeboard(g))}</td><td>{gaugeTrend(g, "en")}</td><td>{date(g.observedAt)}<small>{observationAgeMinutes(g.observedAt, now)} นาที{isStale(g.observedAt, now) ? " · ล้าสมัย" : ""}</small></td></tr>)}</tbody></table></div>
+      <h3>Observed water · relative to bank</h3>
+      <div className="flood-watch-table"><table><thead><tr><th>Station</th><th>Relative to bank</th><th>Trend</th><th>Observed (source time)</th></tr></thead><tbody>{gauges.slice(0, 10).map(g => <tr key={g.id}><th>{g.name}<small>{g.stationCode}</small></th><td>{bankReadingText(g.diffFromBank, "en")}</td><td>{gaugeTrend(g, "en")}</td><td>{date(g.observedAt)}<small>{observationAgeMinutes(g.observedAt, now)} นาที{isStale(g.observedAt, now) ? " · ล้าสมัย" : ""}</small></td></tr>)}</tbody></table></div>
       {!gauges.length && <p>No usable water observations. River conditions are unknown.</p>}
       <h3>Observed rainfall · previous 24 hours</h3>
       <div className="flood-watch-table"><table><thead><tr><th>Station</th><th>24 h (mm)</th><th>Observed (source time)</th></tr></thead><tbody>{rain.slice(0, 10).map(r => <tr key={r.id}><th>{r.name}</th><td>{mm(r.rain24h)}</td><td>{date(r.observedAt)}<small>{observationAgeMinutes(r.observedAt, now)} นาที{isStale(r.observedAt, now) ? " · ล้าสมัย" : ""}</small></td></tr>)}</tbody></table></div>
       {!rain.length && <p>No recent rainfall observations. This does not establish that rain has stopped.</p>}
       <h3>Forecast model · separate from measurements</h3>
       <p>{modelOld ? "Forecast retrieval is stale, missing or has an invalid timestamp. Do not use old values as a current forecast." : `Open-Meteo retrieved ${data?.weatherFetchedAt}. Model issue time unavailable. Model guidance is not radar or a calibrated inundation prediction.`}</p>
-      {!modelOld && <ul>{data?.weather.map(p => <li key={p.key}>{p.nameTh}: 6 / 12 / 24 h from {p.rainWindowStartsAt ? date(p.rainWindowStartsAt) + " ICT" : "unavailable"} = {mm(p.rain6hMm)} / {mm(p.rain12hMm)} / {mm(p.rain24hMm)} mm.</li>)}</ul>}
+      {!modelOld && <ul>{data?.weather.map(p => <li key={p.key}>{p.nameTh}: 6 / 12 / 24 h from {p.rainWindowStartsAt ? date(p.rainWindowStartsAt, "en") : "unavailable"} = {mm(p.rain6hMm)} / {mm(p.rain12hMm)} / {mm(p.rain24hMm)} mm.</li>)}</ul>}
       <p>Measured soil moisture from DWR: {ewsSoil.measured} stations report it, {ewsSoil.primed} at or above {SOIL_PRIMED}% (primed ground){ewsSoil.measured ? `, wettest ${ewsSoil.wettest[0]?.name} at ${Math.round(ewsSoil.wettest[0]?.soilMoisture ?? 0)}%` : ""}. Saturated ground is a precursor to runoff, not a warning.</p>
       <h3>Duty actions</h3><ul><li>Check the Tha Dee headwaters east of Khao Luang, city canals and Pak Nakhon outlet; do not combine flows across watershed divides.</li><li>Inspect pumps, blocked drains, backup power and access to vulnerable residents.</li><li>Confirm near-bank readings with field staff and follow the local emergency plan.</li><li>Dark, stale or unchanged camera images cannot establish safety. Camera comparison requires an operator and human verification.</li></ul>
       <p>{stale ? "Some water/rain observations or synthesis data are missing or old. " : ""}Fresh water stations: {freshWater.length}; fresh rain stations: {freshRain.length}. Refreshing the page does not refresh an observation.</p>
@@ -225,11 +233,11 @@ export default function FloodWatchPage() {
         <h2>สถานีที่ต้องติดตาม</h2>
         <div className="flood-watch-table">
           <table>
-            <thead><tr><th scope="col">สถานี / ทางน้ำ</th><th scope="col">ถึงตลิ่ง (ม.)</th><th scope="col">เวลาที่วัด / แนวโน้ม</th></tr></thead>
+            <thead><tr><th scope="col">สถานี / ทางน้ำ</th><th scope="col">ระดับเทียบตลิ่ง</th><th scope="col">เวลาที่วัด / แนวโน้ม</th></tr></thead>
             <tbody>{gauges.slice(0, 10).map(g => (
               <tr key={g.id}>
                 <th scope="row"><a href={`https://www.google.com/maps?q=${g.lat},${g.lng}`} target="_blank" rel="noreferrer">{g.name}</a><small>{g.stationCode} · {g.riverName || g.amphoe}</small></th>
-                <td>{freeboard(g) == null ? "—" : metres(freeboard(g))}</td>
+                <td>{bankReadingText(g.diffFromBank, "th")}</td>
                 <td>{date(g.observedAt)}<small>{gaugeTrend(g, "th")} · {observationAgeMinutes(g.observedAt, now)} นาที{isStale(g.observedAt, now) ? " · ล้าสมัย" : ""}</small></td>
               </tr>
             ))}</tbody>
@@ -265,7 +273,12 @@ export default function FloodWatchPage() {
       <section><h2>เส้นทางน้ำและพื้นที่ซ้ำซาก</h2><ol className="flood-watch-flow"><li><b>ต้นน้ำเขาหลวงฝั่งตะวันออก</b><span>คีรีวง–ลานสกา: ฝนบนภูเขาและน้ำป่าอาจมาก่อนฝนในเมือง</span></li><li><b>คลองท่าดี → คลองในเมือง</b><span>ตรวจคอขวด สะพาน ขยะ และจุดสูบในคลองหน้าเมือง–ท่าวัง–คูพาย โดยใช้ข้อมูลภาคสนามยืนยันการเชื่อมต่อจริง</span></li><li><b>ที่ลุ่มปากนคร → อ่าวไทย</b><span>ระดับปลายน้ำและน้ำทะเลสูงอาจชะลอการระบาย แม้ฝนในเมืองลดลง</span></li></ol><p><b>อย่าบวกน้ำข้ามสันปันน้ำ:</b> ตาปีฝั่งตะวันตก คลองกลายทางเหนือ และปากพนังทางใต้เป็นคนละเส้นทาง ต้องติดตามแยกกัน ไม่อ้างว่าไหลรวมเข้าท่าดีทั้งหมด</p><p>พื้นที่ซ้ำซากเป็นจุดจัดลำดับการตรวจ ไม่ใช่ขอบเขตน้ำท่วมคืนนี้ แผนที่ย้อนหลังในระบบบางชั้นเป็นภาพร่างจากเหตุการณ์เก่า ไม่ใช่ขอบเขตดาวเทียมที่ตรวจคืนนี้</p><p>ประวัติ 27 พ.ย. 2567: จังหวัดรายงานน้ำจากลานสกาเข้าพื้นที่ริมคลองเมือง และใช้เครื่องผลักดันน้ำที่คลองนครน้อย–ถนนพัฒนาการคูขวาง เป็นจุดตรวจซ้ำที่มีหลักฐาน ไม่ใช่คำทำนายคืนนี้ · <a href="https://nakhonsithammarat.prd.go.th/th/content/category/detail/id/13/cid/9/iid/343073" target="_blank" rel="noreferrer">รายงานจังหวัดต้นทาง</a></p><a href="https://flood.nonarkara.org/" target="_blank" rel="noreferrer">เปิด FloodDash ดูบริบทจังหวัด/ลุ่มน้ำ</a></section>
       <section><h2>ดินรับฝนมาแล้วแค่ไหน</h2>{ewsSoil.measured > 0 ? <p><b>วัดจริงจาก DWR:</b> ความชื้นดิน {ewsSoil.measured} สถานี · {ewsSoil.primed} สถานีอยู่ที่หรือเกิน {SOIL_PRIMED}% (ดินอิ่มตัว เกณฑ์เดียวกับแผนที่) · สูงสุด {ewsSoil.wettest[0]?.name} {Math.round(ewsSoil.wettest[0]?.soilMoisture ?? 0)}%</p> : <p className="flood-watch-gap">ไม่มีค่าความชื้นดินที่วัดจริงจาก DWR ในรอบนี้ — ดัชนีด้านล่างเป็นตัวแทน ไม่ใช่ค่าที่วัด</p>}<p><b>ดัชนีฝนก่อนหน้า (ตัวแทน):</b> {data?.context.wetness ? `FloodDash จัดดัชนีฝนก่อนหน้าเป็น ${data.context.wetness.band} (API ${data.context.wetness.api}) ณ ${date(data.context.wetness.asOf)}` : "ดัชนีฝนก่อนหน้าขาดข้อมูล"}</p><p>ดัชนีเป็นตัวแทนจากประวัติฝน ไม่ใช่ค่าความชื้นดินจากเครื่องวัด และห้ามนำฝนสะสม 24 ชม. หลายชุดมาบวกซ้ำ</p>{data?.context.rainTrend && <p>ค่าเฉลี่ยรายสถานีสัปดาห์นี้เทียบก่อนหน้า {data.context.rainTrend.ratio == null ? "—" : `${data.context.rainTrend.ratio} เท่า`} · {data.context.rainTrend.band} · ค่าเฉลี่ยจังหวัดไม่แทนฝนต้นน้ำแต่ละจุด</p>}</section>
       <section><h2>ทะเลและปลายน้ำ 12 ชั่วโมง</h2>{data?.tide ? <p>แบบจำลองระดับทะเลสูงสุด {metres(data.tide.peakMslM)} ม. MSL เวลา {date(data.tide.peakAt)} · เป็นระดับทะเลแบบจำลองที่จุดชายฝั่ง ไม่ใช่ระดับน้ำที่คลองหรือสถานี PTTEP3 และไม่บวกกับค่ามาตรวัดคลองตรง ๆ</p> : <p>ไม่มีแบบจำลองทะเลที่ครบพอ — ตรวจสถานีชายฝั่ง/ประตูน้ำจริง</p>}</section>
-      <section id="duty-actions" tabIndex={-1}><h2>ประกาศราชการ / เวรคืนนี้</h2><p><b>{FLOOD_BULLETIN.title}</b> ออก {date(FLOOD_BULLETIN.issuedAt)}</p><p>{FLOOD_BULLETIN.summary}</p><p className={now >= Date.parse(FLOOD_BULLETIN.recheckAt) ? "flood-watch-gap" : ""}>{now >= Date.parse(FLOOD_BULLETIN.recheckAt) ? "ถึงรอบประกาศใหม่แล้ว: ข้อความข้างต้นเป็นข้อมูลอ้างอิงเก่า ต้องอ่านประกาศล่าสุด" : `ตรวจประกาศรอบใหม่ ${date(FLOOD_BULLETIN.recheckAt)} — หน้าเว็บนี้ไม่ได้ต่ออายุประกาศให้เอง`}</p><a href="https://www.tmd.go.th/warning-and-events/warning-storm" target="_blank" rel="noreferrer">อ่านประกาศล่าสุดจากกรมอุตุนิยมวิทยา</a><p>ดึงพยากรณ์ TMD ผ่าน FloodDash เมื่อ: {date(data?.context.tmd?.fetchedAt)}</p>{data?.context.tmd?.days.slice(0, 2).map(d => <p key={d.date}>{d.date}: {d.cond_th} · พื้นที่มีฝน {d.rain_pct ?? "—"}% (ไม่ใช่โอกาสน้ำท่วม)</p>)}<ul><li>จัดคนติดตามต้นน้ำ–คลองเมือง–ปากนครเป็นวงรอบ</li><li>ถ้าระดับถึง/เกินตลิ่ง หรือเพิ่มเร็ว ให้ผู้มีอำนาจตรวจยืนยันและตัดสินใจตามแผนท้องถิ่น</li><li>ตรวจเครื่องสูบ ทางระบาย จุดอุดตัน ไฟฟ้าสำรอง และเส้นทางช่วยกลุ่มเปราะบาง</li><li>ภาพมืด/ข้อมูลขาด: โทรยืนยันเจ้าหน้าที่ประจำจุด ไม่ตีความว่าปลอดภัย</li></ul><p>ปภ. <b>1784</b> · อต. <b>1182</b><br />การสั่งการเป็นหน้าที่ของ ปภ./อปท. ไม่ใช่ CV</p></section>
+      <section id="duty-actions" tabIndex={-1}><h2>ตรวจยืนยันกับเจ้าหน้าที่เวร</h2>
+      {now >= Date.parse(FLOOD_BULLETIN.recheckAt) ? <details><summary>ประกาศย้อนหลัง · {date(FLOOD_BULLETIN.issuedAt)}</summary>
+        <p>{FLOOD_BULLETIN.title}</p><p>{FLOOD_BULLETIN.summary}</p></details>
+        : <><p><b>{FLOOD_BULLETIN.title}</b> · ออก {date(FLOOD_BULLETIN.issuedAt)}</p><p>{FLOOD_BULLETIN.summary}</p>
+          <p>ตรวจประกาศรอบใหม่ {date(FLOOD_BULLETIN.recheckAt)}</p></>}
+      <a href="https://www.tmd.go.th/warning-and-events/warning-storm" target="_blank" rel="noreferrer">อ่านประกาศล่าสุดจากกรมอุตุนิยมวิทยา</a><p>ดึงพยากรณ์ TMD ผ่าน FloodDash เมื่อ: {date(data?.context.tmd?.fetchedAt)}</p>{data?.context.tmd?.days.slice(0, 2).map(d => <p key={d.date}>{d.date}: {d.cond_th} · พื้นที่มีฝน {d.rain_pct ?? "—"}% (ไม่ใช่โอกาสน้ำท่วม)</p>)}<ul><li>จัดคนติดตามต้นน้ำ–คลองเมือง–ปากนครเป็นวงรอบ</li><li>ถ้าระดับถึง/เกินตลิ่ง หรือเพิ่มเร็ว ให้ผู้มีอำนาจตรวจยืนยันและตัดสินใจตามแผนท้องถิ่น</li><li>ตรวจเครื่องสูบ ทางระบาย จุดอุดตัน ไฟฟ้าสำรอง และเส้นทางช่วยกลุ่มเปราะบาง</li><li>ภาพมืด/ข้อมูลขาด: โทรยืนยันเจ้าหน้าที่ประจำจุด ไม่ตีความว่าปลอดภัย</li></ul><p>ปภ. <b>1784</b> · อต. <b>1182</b><br />การสั่งการเป็นหน้าที่ของ ปภ./อปท. ไม่ใช่ CV</p></section>
       <section className="flood-watch-gaps"><h2>ช่องว่างข้อมูลที่ต้องรู้</h2><ul>{[...(data?.gaps ?? []), ...(feed.error ? [feed.error] : [])].map((g, i) => <li key={i}>{g}</li>)}</ul><p>สถานีน้ำที่เก่ากว่า 2 ชม. หรือไม่มีค่าที่ใช้ได้ {Math.max(0, (data?.gauges.length ?? 0) - freshWater.length)} · สถานีฝน {Math.max(0, (data?.rain.length ?? 0) - freshRain.length)} · การรีเฟรชหน้าไม่ทำให้เวลาสังเกตใหม่ขึ้น</p><p>กล้องกลุ่มน้ำ {data?.cameraCounts.online ?? 0} ออนไลน์ / {data?.cameraCounts.total ?? 0} ทั้งหมด · ออนไลน์ไม่ได้แปลว่าภาพอ่านได้</p><p>แหล่ง: {data?.waterMeta.source ?? "HII ThaiWater"} (น้ำ); {data?.rainMeta.source ?? "HII ThaiWater"} (ฝน); ประวัติฝน/ดัชนี FloodDash; TMD ผ่าน FloodDash; แบบจำลอง Open-Meteo/Marine · สถานะและเวลาแยกตามแหล่ง</p></section>
     </aside></div>
     <footer>บันทึกสถานการณ์สำหรับเจ้าหน้าที่ — ส่งลิงก์นี้ได้ ข้อมูลเปลี่ยนตามเวลา กรุณาระบุเวลาบันทึกเมื่อส่งต่อ · <a href="/briefings/NST-Mayor-Flood-Brief-2026-10-20.pdf">PDF สำหรับนายกฯ — ภาพรวม ณ 20 ต.ค. 2569 เวลา 21:11 (ไม่ใช่ข้อมูลสด)</a> · <a href="https://nakhonsithammarat.thaiwater.net/wl">ตรวจสอบ HII ต้นทาง</a></footer>

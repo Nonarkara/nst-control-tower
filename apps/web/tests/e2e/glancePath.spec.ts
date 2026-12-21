@@ -18,7 +18,7 @@ for (const width of [390,1024,1440]) test(`map entry, evidence exit and keyboard
   await expect(page.locator('.map-host')).toBeVisible({timeout:30_000});
   if(width<=1100){
     await expect(page.getByRole('tab',{name:/^MAP/})).toHaveAttribute('aria-selected','true');
-    await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('11 ซม. ต่ำกว่าตลิ่ง');
+    await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('ต่ำกว่าตลิ่ง 11 ซม.');
     await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('cache');
     const rail = await page.getByRole("region", { name: "Water map readout" }).evaluate(el => {
       const reading = el.getBoundingClientRect();

@@ -71,8 +71,8 @@ function PartLine({ part, now, retained = false, thai }: { part: DeskPart; now: 
         {part.sourceCoverage && (part.key === "river" || part.key === "rain" || part.key === "official") && <FloodSourceLine source={part.key} coverage={retained && part.sourceCoverage.tier === "live" ? { ...part.sourceCoverage, tier: "cache" } : part.sourceCoverage} now={now} thai={thai} includeLabel={false} />}
         <p className="desk-part__source">
           {thai ? part.sourceTh : part.sourceEn}
-          {age && <span className={age.stale ? "desk-stale" : undefined}> · {thai ? "วัด/อ้างอิง" : "Observed"} {age.text}</span>}
-          {sourceAge && <span> · {thai ? "ดึงข้อมูล" : "Retrieved"} {sourceAge.text}</span>}
+          {age && <span className={age.stale ? "desk-stale" : undefined}> · {thai ? "วัด/อ้างอิง" : "Observed/reference"} {date(part.observedAt, thai)} ICT</span>}
+          {sourceAge && <span> · {thai ? "ดึงข้อมูล" : "Retrieved"} {date(part.sourceFetchedAt, thai)} ICT</span>}
           {!part.sourceCoverage && part.sourceTier && part.sourceTier !== "live" && <span className="desk-stale"> · {part.sourceTier === "cache" ? (thai ? "ข้อมูลเก็บล่าสุด ไม่ใช่ข้อมูลสด" : "Retained snapshot") : (thai ? "แหล่งข้อมูลไม่พร้อม" : "Source unavailable")}</span>}
         </p>
       </div>
@@ -136,7 +136,7 @@ export default function MayorDesk() {
   }, []);
 
   const [copyState, setCopyState] = useState("");
-  const data = feed.data[0] ? ageMayorDesk(feed.data[0], now) : undefined;
+  const data = feed.data[0] ? ageMayorDesk(feed.data[0], now, feed.retained) : undefined;
   const copyBrief = async () => {
     if (!data) return;
     try { await navigator.clipboard.writeText(mayorDeskText(data, Date.now())); setCopyState(t("คัดลอกแล้ว", "Thai brief copied")); }
@@ -176,14 +176,14 @@ export default function MayorDesk() {
         <>
           <section className="desk-answer" aria-label={t("สรุปสถานการณ์", "Situation summary")}>
             <div className="desk-answer__head">
-              <span className="desk-answer__label">{t("สถานการณ์ ณ ตอนนี้", "Current situation")}</span>
+              <span className="desk-answer__label">{t("สถานการณ์ · นครศรีธรรมราช", "Situation · Nakhon Si Thammarat")}</span>
               <Chip level={data.level}>{(thai ? LEVEL_TH : LEVEL_EN)[data.level]}</Chip>
             </div>
             <p className="desk-answer__text">{thai ? data.answerTh : data.answerEn}</p>
             <div className="desk-answer__support">
               <p className="desk-answer__action"><strong>{t("ตรวจสอบต่อ:", "Verify next")}</strong> {mayorDeskAction(data, thai ? "th" : "en")}</p>
               <p className="desk-answer__meta">
-                {t("ประมวลผล", "Updated")} {date(data.generatedAt, thai)}
+                {t("ประมวลผล", "Brief generated")} {date(data.generatedAt, thai)} ICT
                 {data.missing > 0 && <span className="desk-stale"> · {data.missing} {t("แหล่งข้อมูลไม่พร้อมหรือครอบคลุมไม่ครบ", "sources missing or incomplete")}</span>}
                 {" · "}<a href="/flood-ops">{t("ดูหลักฐานฉบับเต็ม", "Full evidence")}</a>
               </p>
