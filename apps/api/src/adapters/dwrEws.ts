@@ -243,9 +243,28 @@ async function fetchEwsShared(): Promise<NormalizedFeed<EwsStation>> {
   return loadEwsSnapshot(cache,key);
 }
 
+// DWR serves the whole country in one response. A slow transfer must still
+// be able to populate the next request's cache after the display deadline.
+async function withinEwsBudget<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Capture the request lifetime before crossing a timer boundary.
+  void finishBackgroundWork(work.catch(() => undefined), false);
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("DWR response pending at the request deadline"));
+    }, ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
   try {
-    return ageEwsFeed(await cached(EWS_CACHE_KEY, TTL, fetchEwsShared, STALE_SERVE_S, true));
+    const work = cached(EWS_CACHE_KEY, TTL, fetchEwsShared, STALE_SERVE_S, true);
+    return ageEwsFeed(await withinEwsBudget(work, 18_000));
   } catch (err) {
     // The origin is down. If a last-good snapshot exists, serve it — an
     // outage must not blank the official layer while its own last reading is
@@ -281,7 +300,8 @@ export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
  */
 export async function probeEwsStations(): Promise<NormalizedFeed<EwsStation>> {
   const cache = floodSnapshotCache();
-  return ageEwsFeed(await loadEwsSnapshot(cache, new Request(DWR_SNAPSHOT_KEY)));
+  const probe = loadEwsSnapshot(cache, new Request(DWR_SNAPSHOT_KEY));
+  return ageEwsFeed(await withinEwsBudget(probe, 21_000));
 }
 
 // Throws on any failure so cachedWithStale serves the last good snapshot.
@@ -294,7 +314,7 @@ async function fetchEwsInner(): Promise<NormalizedFeed<EwsStation>> {
       method: "POST",
       body: new URLSearchParams({ action: "LoadStation" }),
       headers: { "User-Agent": "Mozilla/5.0" },
-    }, 12_000);
+    }, 43_000);
     if (raw == null || !Array.isArray(raw) || raw.length === 0) {
       throw new Error("DWR EWS returned no stations nationwide");
     }

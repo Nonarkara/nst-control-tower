@@ -17,6 +17,8 @@ import type { HiiTambonRisk, NormalizedFeed } from "@nst/shared";
 import { cacheAgeMinutes, cachedWithStale as cached } from "../lib/cache.js";
 import { fetchJsonOrThrow } from "./common.js";
 
+import monthlyReference from "./hiiMonthlyReference.json";
+
 const DATA_GO_TH_BASE = "https://data.go.th/api/3/action";
 const HII_BASE = "https://data.hii.or.th/api/3/action";
 
@@ -175,8 +177,15 @@ export async function fetchHiiMonthlyHistory(): Promise<NormalizedFeed<HiiTambon
       } };
     });
   } catch {
-    return { features: [], meta: { source, fetchedAt: new Date().toISOString(), ageMinutes: 0,
-      fallbackTier: "unavailable", note: "HII monthly history is unavailable. Missing records cannot be interpreted as zero." } };
+    // This is a fixed, published historical series. Validate the bundled
+    // extract with the same checks as the origin and preserve its original clock.
+    const { retrievedAt, records } = monthlyReference;
+    const features = normalizeHiiHistory(records);
+    return { features, meta: {
+      source, fetchedAt: retrievedAt, ageMinutes: cacheAgeMinutes(retrievedAt),
+      fallbackTier: "reference",
+      note: "HII · CC BY-NC · bundled 2005–2021 reference. Refresh unavailable. Missing entries are unreported.",
+    } };
   }
 }
 
