@@ -70,7 +70,7 @@ export const ALL_LAYERS_PART_B: LayerEntry[] = [
   { id: "unosat-2021-exposure", label: "UNOSAT 2021 population exposure", swatch: "#F57C00", group: "environment",
     describe: "UNOSAT satellite-derived flood extent + population exposure for the 2021 Thailand Southwest monsoon floods (Jul–Dec 2021). Shows tambon-level exposed population and flooded area km². Source: UNITAR-UNOSAT / Copernicus EMS Thailand Flood Analysis." },
   { id: "south-province-watch", label: "Southern province watch (Flooddash)", swatch: "#F57C00", group: "environment",
-    describe: "Province-level flood watch scores for all 16 southern provinces — water 50% · rain 30% · forecast 20%. Sized/coloured by band (watch / elevated / critical). Ported from Flooddash risk engine." },
+    describe: "Flood watch scores for the 14 southern provinces. Colours show watch bands. Uses the FloodDash index or, when fully available, direct ThaiWater and Open-Meteo inputs." },
   { id: "south-river-cascade", label: "Southern GloFAS rivers (Flooddash)", swatch: "#F0B429", group: "environment",
     describe: "GloFAS river discharge at Hat Yai (U-Taphao), Tapi, Pattani, Tha Dee, and Pak Phanang — per-basin thresholds from Flooddash connected-waterways model." },
 

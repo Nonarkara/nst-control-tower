@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { SOUTHERN_PROVINCE_CODES } from "@nst/shared";
-import { computeSouthernRisk, buildSouthernCascade } from "./flooddash";
+import { computeSouthernRisk, buildSouthernCascade, publishedSouthRisk } from "./flooddash";
 import { NST_CANAL_GLOFAS_THRESHOLDS } from "./flood.js";
 
 describe("computeSouthernRisk", () => {
@@ -101,3 +101,37 @@ describe("SOUTHERN_PROVINCE_CODES", () => {
 function SOUTHERN_REACH_COUNT(): unknown[] {
   return Array.from({ length: 5 });
 }
+
+describe("published FloodDash watch index", () => {
+  const now = Date.parse("2026-12-24T08:50:00Z");
+  const body = () => ({
+    updated: new Date(now - 60000).toISOString(), method_en: "published", method_th: "ดัชนี",
+    provinces: [...SOUTHERN_PROVINCE_CODES].map(code => ({
+      province_code: code, province_th: code, province_en: code, lat: 8, lng: 100,
+      wl_current_stations: 1, rain_current_stations: 3, stations_l4: 2, stations_l5: 1,
+      water: 100, rain: 0, forecast: 0, fc_48h: null, max_rain_24h: 7,
+      score: 50, band: code === "80" ? "high" : "watch",
+    })),
+  });
+  it("preserves published bands, evidence time and missing forecast, excluding other regions", () => {
+    const data = body();
+    data.provinces.push({ ...data.provinces[0], province_code: "10", score: 99 });
+    const feed = publishedSouthRisk(data, now)!;
+    expect(feed.meta.fetchedAt).toBe(data.updated);
+    expect(feed.features[0].provinces).toHaveLength(14);
+    expect(feed.features[0].provinces[0]).toMatchObject({ provinceCode: "80", score: 50, band: "high", fc48h: null });
+    expect(feed.features[0].summary).toMatchObject({ regionalBand: "high", bandCounts: { high: 1, watch: 13 }, bySituationLevel: { "5": 14 } });
+  });
+  it("rejects stale, future, partial, duplicated and malformed evidence", () => {
+    const data = body();
+    expect(publishedSouthRisk(data, now + 900001)).toBeNull();
+    expect(publishedSouthRisk(data, now - 180000)).toBeNull();
+    expect(publishedSouthRisk({ ...data, provinces: data.provinces.slice(1) }, now)).toBeNull();
+    expect(publishedSouthRisk({ ...data, provinces: [...data.provinces, data.provinces[0]] }, now)).toBeNull();
+    for (const patch of [{ rain_current_stations: 0 }, { wl_current_stations: 0 }, { score: null }, { band: "unknown" }]) {
+      const sample = body();
+      Object.assign(sample.provinces[0], patch);
+      expect(publishedSouthRisk(sample, now)).toBeNull();
+    }
+  });
+});
