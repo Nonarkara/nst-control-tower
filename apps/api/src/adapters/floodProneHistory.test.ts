@@ -35,3 +35,16 @@ it("serves the full HII dataset as historical reference through a valid response
   const data = await response.json() as { features: unknown[] };
   expect(data.features).toHaveLength(records.length);
 });
+
+it("retains the complete dated HII reference when the source times out", async () => {
+  vi.resetModules();
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("timeout"); }));
+  const { fetchHiiMonthlyHistory } = await import("./floodProne.js");
+  const feed = await fetchHiiMonthlyHistory();
+  expect(feed.meta.fallbackTier).toBe("reference");
+  expect(feed.meta.note).toContain("bundled");
+  expect(feed.features).toHaveLength(738);
+  expect(new Set(feed.features.map(row => row.amphoeCode)).size).toBe(23);
+  expect(feed.features.every(row => row.provCode === 80)).toBe(true);
+  expect(feed.meta.fetchedAt).toEqual((await import("./hiiMonthlyReference.json")).default.retrievedAt);
+});

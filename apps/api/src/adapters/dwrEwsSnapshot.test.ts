@@ -128,3 +128,31 @@ it("promotes the next successful origin read while a warm isolate serves retaine
   expect(request.headers.get("content-type")).toContain("application/x-www-form-urlencoded");
   expect(await request.text()).toBe("action=LoadStation");
 });
+
+it("a slow origin can warm the next request without making a deadline failure look healthy", async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-06T08:00:00Z"));
+  const { fetchEwsStations, probeEwsStations, DWR_SNAPSHOT_KEY } = await import("./dwrEws");
+  const { withCacheLifetime } = await import("../lib/cache");
+  const cache = cachesFor(DWR_SNAPSHOT_KEY, snapshot);
+  cache.store.clear();
+  vi.stubGlobal("caches", cache);
+  const origin = vi.fn(async () => {
+    await new Promise(resolve => setTimeout(resolve, 35_000));
+    return Response.json([{ stn: "LATE", status: 2, province: "นครศรีธรรมราช",
+      latitude: 8.4, longitude: 99.9, date: "06/11/69 14:45 น." }]);
+  });
+  vi.stubGlobal("fetch", origin);
+  const background: Promise<unknown>[] = [];
+  const probe = withCacheLifetime(work => background.push(work), probeEwsStations);
+  const deadline = expect(probe).rejects.toThrow(/deadline/);
+  await vi.advanceTimersByTimeAsync(21_001);
+  await deadline;
+  expect(background).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(14_000);
+  await Promise.all(background);
+  const feed = await fetchEwsStations();
+  expect(feed.features[0]).toMatchObject({id: "LATE", status: 2, observedAt: "2026-11-06T07:45:00.000Z"});
+  expect(origin).toHaveBeenCalledTimes(1);
+});
