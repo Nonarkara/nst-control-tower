@@ -1,12 +1,8 @@
 /**
  * Flooddash southern analytics — ported from ~/Flooddash for the NST dashboard.
  *
- * Computes province watch scores and GloFAS river cascade for southern Thailand
- * from the same upstream sources Flooddash uses (HII ThaiWater national load,
- * Open-Meteo forecast + GloFAS discharge). No Flooddash server dependency.
- *
- * Risk formula (risk.js): water 50% · rain 30% · forecast 20% — watch indicator,
- * not a prediction model.
+ * Uses the published regional subset of FloodDash's watch index. The
+ * direct ThaiWater / Open-Meteo calculation remains a secondary path.
  */
 
 import type {
@@ -19,9 +15,10 @@ import type {
   SouthernRiverLink,
   RiverDischargeBand,
 } from "@nst/shared";
-import { isSouthernRegion, isSouthernProvinceCode } from "@nst/shared";
+import { SOUTHERN_PROVINCE_CODES, isSouthernRegion, isSouthernProvinceCode } from "@nst/shared";
 import { cacheAgeMinutes, cachedWithStale as cached } from "../lib/cache.js";
 import { fetchJsonOrNull, fetchJsonOrThrow } from "./common.js";
+import { bangkokIso } from "./floodDashRelay.js";
 import { NST_CANAL_GLOFAS_THRESHOLDS } from "./flood.js";
 
 const TTL_RISK = 5 * 60;
@@ -307,7 +304,7 @@ async function fetchSouthernWater(): Promise<StationRow[]> {
   for (const row of rows) {
     const st = waterStationIdentity(row);
     if (!st || !isSouthern(st)) continue;
-    st.obsTime = row.waterlevel_datetime ?? new Date().toISOString();
+    st.obsTime = row.waterlevel_datetime ?? "";
     st.situationLevel = num(row.situation_level);
     st.storagePct = num(row.storage_percent);
     out.push(st);
@@ -322,7 +319,7 @@ async function fetchSouthernRain(): Promise<StationRow[]> {
   for (const row of rows) {
     const st = rainStationIdentity(row);
     if (!st || !isSouthern(st)) continue;
-    st.obsTime = row.rainfall_datetime ?? new Date().toISOString();
+    st.obsTime = row.rainfall_datetime ?? "";
     st.rain24h = num(row.rain_24h);
     st.rain1h = num(row.rain_1h);
     out.push(st);
@@ -504,6 +501,13 @@ export function computeSouthernRisk(
     })
     .sort((a, b) => b.score - a.score || (b.maxRain24h ?? 0) - (a.maxRain24h ?? 0));
 
+  return summarizeSouth(list, byLevel,
+    "Watch indicator from live data (water 50% · rain 30% · forecast 20%) — heuristic, not a prediction",
+    "ดัชนีเฝ้าระวังจากข้อมูลจริง (ระดับน้ำ 50% · ฝนสะสม 30% · พยากรณ์ 20%) — ไม่ใช่การพยากรณ์");
+}
+
+function summarizeSouth(list: ProvinceWatchScore[], byLevel: Record<string, number>,
+  methodEn: string, methodTh: string): SouthernFloodRiskFeed {
   const bandCounts: Record<FloodWatchBand, number> = { normal: 0, watch: 0, elevated: 0, high: 0 };
   for (const p of list) bandCounts[p.band] += 1;
 
@@ -525,8 +529,8 @@ export function computeSouthernRisk(
       worstRain: worstRain?.maxRain24h != null
         ? { provinceTh: worstRain.provinceTh, mm: worstRain.maxRain24h }
         : null,
-      methodEn: "Watch indicator from live data (water 50% · rain 30% · forecast 20%) — heuristic, not a prediction",
-      methodTh: "ดัชนีเฝ้าระวังจากข้อมูลจริง (ระดับน้ำ 50% · ฝนสะสม 30% · พยากรณ์ 20%) — ไม่ใช่การพยากรณ์",
+      methodEn,
+      methodTh,
     },
     provinces: list,
   };
@@ -592,25 +596,87 @@ export function buildSouthernCascade(glofasResults: (GlofasDaily | null)[]): Sou
   };
 }
 
+// The published FloodDash index includes rise and wetness. Do not reclassify
+// its scores with the older three-input thresholds used by the direct adapter.
+export function publishedSouthRisk(input: unknown, now = Date.now()): NormalizedFeed<SouthernFloodRiskFeed> | null {
+  if (!input || typeof input !== "object") return null;
+  const { updated, provinces, method_th, method_en } = input as Record<string, unknown>;
+  if (typeof updated !== "string" || !Array.isArray(provinces)
+    || typeof method_th !== "string" || typeof method_en !== "string") return null;
+  const age = now - Date.parse(updated);
+  if (!Number.isFinite(age) || age < -60_000 || age > 15 * 60_000) return null;
+  const seen = new Set<string>();
+  const list: ProvinceWatchScore[] = [];
+  const byLevel: Record<string, number> = { "4": 0, "5": 0 };
+  const validScore = (n: unknown): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 100;
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+  const mm = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  for (const row of provinces) {
+    if (!row || typeof row !== "object") continue;
+    const p = row as Record<string, unknown>;
+    const code = p.province_code;
+    if (typeof code !== "string" || !isSouthernProvinceCode(code)) continue;
+    const band = p.band;
+    if (seen.has(code) || typeof p.province_th !== "string" || typeof p.province_en !== "string"
+      || typeof p.lat !== "number" || !(p.lat >= 5 && p.lat <= 12)
+      || typeof p.lng !== "number" || !(p.lng >= 97 && p.lng <= 103)
+      || !count(p.wl_current_stations) || !p.wl_current_stations
+      || !count(p.rain_current_stations) || !p.rain_current_stations
+      || !count(p.stations_l4) || !count(p.stations_l5)
+      || !validScore(p.score) || !validScore(p.water) || !validScore(p.rain) || !validScore(p.forecast)
+      || !mm(p.max_rain_24h)
+      || (band !== "normal" && band !== "watch" && band !== "elevated" && band !== "high")) return null;
+    seen.add(code);
+    byLevel["4"] += p.stations_l4;
+    byLevel["5"] += p.stations_l5;
+    const topWaterStations = Array.isArray(p.top_wl) ? p.top_wl.flatMap(s =>
+      typeof s?.th === "string" && (s.level === 4 || s.level === 5)
+        ? [{ name: s.th, level: s.level }] : []).slice(0, 3) : [];
+    list.push({
+      provinceCode: code, provinceTh: p.province_th, provinceEn: p.province_en,
+      score: p.score, band, lat: p.lat, lng: p.lng,
+      waterScore: p.water, rainScore: p.rain, forecastScore: p.forecast,
+      stationsL4: p.stations_l4, stationsL5: p.stations_l5, maxRain24h: p.max_rain_24h,
+      maxRainStation: typeof p.max_rain_station_th === "string" ? p.max_rain_station_th : null,
+      fc48h: mm(p.fc_48h) ? p.fc_48h : null, topWaterStations,
+    });
+  }
+  if (seen.size !== SOUTHERN_PROVINCE_CODES.size) return null;
+  list.sort((a, b) => b.score - a.score);
+  const feed = summarizeSouth(list, byLevel, method_en, method_th);
+  return { features: [feed], meta: {
+    source: "flooddash-south-risk", fetchedAt: updated, ageMinutes: Math.max(0, age / 60000),
+    fallbackTier: "live", note: "FloodDash published watch index · 14 southern provinces",
+  } };
+}
+
 export async function fetchSouthernFloodRisk(): Promise<NormalizedFeed<SouthernFloodRiskFeed>> {
-  return cached("flooddash-south-risk", TTL_RISK, async () => {
+  return cached<NormalizedFeed<SouthernFloodRiskFeed>>("flooddash-south-risk", TTL_RISK, async () => {
     const fetchedAt = new Date().toISOString();
     try {
-      const [water, rain] = await Promise.all([fetchSouthernWater(), fetchSouthernRain()]);
+      const published = publishedSouthRisk(await fetchJsonOrThrow<unknown>(
+        "https://flood.nonarkara.org/api/risk", {}, 8000).catch(() => null));
+      if (published) return published;
+      const [levels, gauges] = await Promise.all([fetchSouthernWater(), fetchSouthernRain()]);
+      const recent = (st: StationRow) => {
+        const age = Date.now() - Date.parse(bangkokIso(st.obsTime) ?? "");
+        return age >= -60_000 && age <= 120 * 60_000 && isSouthernProvinceCode(st.provinceCode);
+      };
+      const water = levels.filter(st => recent(st) && st.situationLevel != null &&
+        Number.isInteger(st.situationLevel) && st.situationLevel >= 1 && st.situationLevel <= 5);
+      const rain = gauges.filter(st => recent(st) && st.rain24h != null && st.rain24h >= 0);
+      if (![...SOUTHERN_PROVINCE_CODES].every(code => water.some(w => w.provinceCode === code)
+        && rain.some(r => r.provinceCode === code))) throw Error("Incomplete regional inputs");
       const centroids = provinceCentroids(water, rain);
       const forecast48h = await fetchForecast48h(centroids);
       const feed = computeSouthernRisk(water, rain, forecast48h);
-      const live = water.length > 0 || rain.length > 0;
+      if (forecast48h.size !== SOUTHERN_PROVINCE_CODES.size) throw Error("Incomplete forecast");
       return {
         features: [feed],
         meta: {
-          source: "flooddash-south-risk",
-          fetchedAt,
-          ageMinutes: cacheAgeMinutes(fetchedAt),
-          fallbackTier: live ? "live" : "unavailable",
-          note: live
-            ? `Southern watch scores: ${feed.provinces.length} provinces · regional ${feed.summary.regionalBand}`
-            : "ThaiWater national load returned no southern stations",
+          source: "flooddash-south-risk", fetchedAt, ageMinutes: cacheAgeMinutes(fetchedAt),
+          fallbackTier: "live", note: "Direct ThaiWater and Open-Meteo watch index · 14 southern provinces",
         },
       };
     } catch {
@@ -621,11 +687,12 @@ export async function fetchSouthernFloodRisk(): Promise<NormalizedFeed<SouthernF
           fetchedAt,
           ageMinutes: 0,
           fallbackTier: "unavailable",
-          note: "Southern flood risk computation failed — ThaiWater or Open-Meteo unreachable",
+          note: "Current regional watch inputs incomplete or unavailable",
         },
       };
     }
-  });
+  }, 900, false, (feed: NormalizedFeed<SouthernFloodRiskFeed>) =>
+    Date.now() - Date.parse(feed.meta.fetchedAt) <= 15 * 60_000);
 }
 
 export async function fetchSouthernRiverCascade(): Promise<NormalizedFeed<SouthernRiverCascadeFeed>> {
