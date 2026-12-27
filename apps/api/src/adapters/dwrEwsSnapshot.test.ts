@@ -196,8 +196,14 @@ it("recovers a cold display from an early 522 and shares recent evidence when re
   expect(probe.features[0].status).toBe(3);
   expect((await fetchEwsStations()).features[0].status).toBe(3);
   await vi.advanceTimersByTimeAsync(61_000);
-  const cached = await fetchEwsStations();
+  const { withCacheLifetime } = await import("../lib/cache");
+  const pending: Promise<unknown>[] = [];
+  const cached = await withCacheLifetime(work => pending.push(work), fetchEwsStations);
+  await Promise.all(pending);
   expect(cached.meta).toMatchObject({ fallbackTier: "cache", fetchedAt: probe.meta.fetchedAt });
   expect(cached.features[0].observedAt).toBe(probe.features[0].observedAt);
   expect(request).toHaveBeenCalledTimes(4);
+  const retained = await fetchEwsStations();
+  expect(retained.meta).toMatchObject({ fallbackTier: "cache", fetchedAt: probe.meta.fetchedAt });
+  expect(retained.features[0].status).toBe(3);
 });
