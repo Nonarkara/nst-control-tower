@@ -8,7 +8,6 @@
 
 import { useMemo } from "react";
 import type {
-  FallbackTier,
   SouthernFloodRiskFeed,
   SouthernRiverCascadeFeed,
   FloodWatchBand,
@@ -21,8 +20,11 @@ import { StatusText, dischargeStatus, floodWatchStatus, statusStyle } from "../l
 interface Props {
   risk: SouthernFloodRiskFeed | null;
   rivers: SouthernRiverCascadeFeed | null;
-  ageMinutes?: number | null;
-  fallbackTier?: FallbackTier;
+  riskLoading: boolean;
+  riversLoading: boolean;
+  riskTime: string | null;
+  riverTime: string | null;
+  onRetry: () => void;
 }
 
 const WATCH_LABEL: Record<FloodWatchBand | "unknown", { th: string; en: string }> = {
@@ -68,7 +70,13 @@ function RankGlyph({ level, label }: { level: ReturnType<typeof floodWatchStatus
   );
 }
 
-export function SouthernFloodIntel({ risk, rivers, ageMinutes, fallbackTier }: Props) {
+function retrieval(time: string | null) {
+  return time && Number.isFinite(Date.parse(time))
+    ? new Date(time).toLocaleTimeString("en-GB", {timeZone:"Asia/Bangkok", hour:"2-digit", minute:"2-digit"}) + " ICT"
+    : "—";
+}
+
+export function SouthernFloodIntel({ risk, rivers, riskLoading, riversLoading, riskTime, riverTime, onRetry }: Props) {
   const topProvinces = useMemo(
     () => (risk?.provinces ?? []).filter((p) => p.band !== "normal").slice(0, 6),
     [risk],
@@ -88,19 +96,24 @@ export function SouthernFloodIntel({ risk, rivers, ageMinutes, fallbackTier }: P
   const regionalBand = risk?.summary.regionalBand ?? "unknown";
 
   return (
-    <section className="panel" aria-label="Southern flood intelligence" aria-busy={!hasData}>
-      <PanelHeader
-        title="SOUTHERN FLOOD INTEL"
-        ageMinutes={ageMinutes}
-        fallbackTier={fallbackTier}
-        source="flooddash · dr.non"
-      />
-
-      {!hasData && <p className="note">Southern analytics loading — ThaiWater + GloFAS</p>}
+    <section className="panel" aria-label="Southern flood intelligence" aria-busy={riskLoading && riversLoading}>
+      <PanelHeader title="SOUTHERN FLOOD INTEL" source="FloodDash · GloFAS"
+        actions={<button type="button" className="btn" onClick={onRetry}>Refresh</button>} />
+      <div className="sfi-coverage" role="status">
+        <div className={!risk && !riskLoading ? "sfi-gap" : undefined}>
+          {riskLoading ? "Checking provincial risk…" : risk ? `14 provinces · ${retrieval(riskTime)}`
+            : "ไม่มีข้อมูลเสี่ยงปัจจุบัน · Regional risk unconfirmed"}
+        </div>
+        <div className={!rivers && !riversLoading ? "sfi-gap" : undefined}>
+          {riversLoading ? "Checking rivers…" : rivers
+            ? `${rivers.reaches.filter(r => Number.isFinite(r.discharge)).length}/5 modelled reaches · retrieved ${retrieval(riverTime)}`
+            : "ไม่มีข้อมูลแม่น้ำปัจจุบัน · River model unavailable"}
+        </div>
+      </div>
 
       {hasData && (
         <>
-          <dl className="pc-stats">
+          {risk && <dl className="pc-stats">
             <div>
               <dt><span lang="th">ภาคใต้</span> Region</dt>
               <dd><WatchLabel band={regionalBand} /></dd>
@@ -123,7 +136,7 @@ export function SouthernFloodIntel({ risk, rivers, ageMinutes, fallbackTier }: P
                 </dd>
               </div>
             )}
-          </dl>
+          </dl>}
 
           {topProvinces.length > 0 && (
             <div className="pc-section">
@@ -148,7 +161,7 @@ export function SouthernFloodIntel({ risk, rivers, ageMinutes, fallbackTier }: P
             <div className="pc-section">
               <h3 className="pc-label">Southern river discharge (GloFAS)</h3>
               <ul className="pc-list">
-                {(risingReaches.length > 0 ? risingReaches : rivers.reaches.slice(0, 4)).map((r) => (
+                {(risingReaches.length > 0 ? risingReaches : rivers.reaches).map((r) => (
                   <li key={r.id} className="sfi-rank">
                     <RankGlyph level={dischargeStatus(r.band)} label={`${DISCHARGE_LABEL[r.band]}: `} />
                     <span className="sfi-rank__name">{r.nameEn}</span>
@@ -164,7 +177,7 @@ export function SouthernFloodIntel({ risk, rivers, ageMinutes, fallbackTier }: P
           )}
 
           <p className="pc-meta">
-            Flooddash watch index — live observations + forecast heuristic, not an official evacuation order.
+            Regional estimates only. Check official warnings before acting.
           </p>
         </>
       )}

@@ -6,6 +6,8 @@ function cachesFor(key:string,body:unknown){const store=new Map([[key,Response.j
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllMocks();});
 describe("DWR snapshots across cold workers",()=>{
  it("preserves a critical warning and its original clocks during a522 refresh",async()=>{
+  // The snapshot fixture is exactly two minutes old, even on slow cold imports.
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse(stamp) + 120_000);
   vi.resetModules();
   const {fetchEwsStations,DWR_SNAPSHOT_KEY}=await import("./dwrEws");
   const {withCacheLifetime}=await import("../lib/cache");
@@ -155,4 +157,19 @@ it("a slow origin can warm the next request without making a deadline failure lo
   const feed = await fetchEwsStations();
   expect(feed.features[0]).toMatchObject({id: "LATE", status: 2, observedAt: "2026-11-06T07:45:00.000Z"});
   expect(origin).toHaveBeenCalledTimes(1);
+});
+
+it("retries an early DWR 522 once and requires a real station response", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-06T08:00:00Z"));
+  vi.resetModules();
+  const {probeEwsStations} = await import("./dwrEws");
+  const request = vi.fn().mockResolvedValueOnce(new Response(null, {status:522}))
+    .mockResolvedValueOnce(Response.json([{stn:"CURRENT",province:"นครศรีธรรมราช",
+      latitude:"8.4",longitude:"99.9",date:"06/11/69 14:30 น.",status:"3"}]));
+  vi.stubGlobal("fetch", request);
+  const pending = probeEwsStations();
+  await vi.advanceTimersByTimeAsync(800);
+  expect((await pending).features[0].status).toBe(3);
+  expect(request).toHaveBeenCalledTimes(2);
 });

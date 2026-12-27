@@ -3,6 +3,14 @@ import { SOUTHERN_PROVINCE_CODES } from "@nst/shared";
 import { computeSouthernRisk, buildSouthernCascade, publishedSouthRisk } from "./flooddash";
 import { NST_CANAL_GLOFAS_THRESHOLDS } from "./flood.js";
 
+it("keeps zero discharge and rejects a negative missing-value sentinel", () => {
+  const rows = [0, -999].map(q => ({daily:{time:["2026-12-27"], river_discharge:[q]}}));
+  const {reaches} = buildSouthernCascade(rows);
+  expect(reaches[0].discharge).toBe(0);
+  expect(reaches[1].discharge).toBeNull();
+  expect(reaches[1].band).toBe("unknown");
+});
+
 describe("computeSouthernRisk", () => {
   it("scores provinces with level-5 water as high band", () => {
     const water = [{

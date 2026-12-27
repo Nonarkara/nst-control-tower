@@ -146,3 +146,8 @@ describe("relay observation clock", () => {
     expect(mapRelayWater([water({ obs_time: "invalidZ" }), water({ obs_time: "2026-09-29T01:00:00Z" }), water()]).gauges).toHaveLength(1);
   });
 });
+
+it("does not treat water elevation as height above a zero bank reference", () => {
+  const {gauges} = mapRelayWater([water({meta:{min_bank:0},wl_msl:25.67,situation_level:4})]);
+  expect(gauges[0]).toMatchObject({levelMsl:25.67,bankMsl:null,diffFromBank:null,situationLevel:4});
+});

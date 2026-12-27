@@ -2,7 +2,7 @@ import { bankReadingText, gaugeComparison, gaugeObservationTime, gaugeSource, ga
 import { freshTimestamp } from "../lib/floodFreshness";
 import { FLOOD_BULLETIN } from "../lib/floodBulletin";
 import { useEffect, useState } from "react";
-import { floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading, isCurrentObservation, floodSourceStatus } from "@nst/shared";
+import { verifiedBank, floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading, isCurrentObservation, floodSourceStatus } from "@nst/shared";
 import { FloodSourceDetails, type FloodSources } from "./FloodSourceDetails";
 import type { EwsStation, FloodOperations, RainfallStation, WaterGauge } from "@nst/shared";
 import { API_BASE } from "../lib/apiBase";
@@ -44,9 +44,9 @@ export const wettest = (rain: RainfallStation[]) => [...rain].filter(r => r.rain
  * the near-bank check ran on the fresh subset.
  */
 export function selectForBriefing(gauges: WaterGauge[], rain: RainfallStation[], now: number) {
-  const freshWater = current(gauges, now).filter(hasRiverReading);
+  const freshWater = current(gauges, now).map(verifiedBank).filter(hasRiverReading);
   const freshRain = current(rain, now).filter(hasRainReading);
-  const ordered = priority(gauges.filter(g => observationAgeMinutes(g.observedAt, now) !== "—"));
+  const ordered = priority(gauges.map(verifiedBank).filter(g => observationAgeMinutes(g.observedAt, now) !== "—"));
   return {
     gauges: ordered,
     rain: wettest(rain),
@@ -104,6 +104,11 @@ export default function FloodWatchPage() {
     rain: floodSourceCoverage(data?.rain ?? [], hasRainReading, data?.rainMeta.fallbackTier === "live" && retainedBriefing ? "cache" : data?.rainMeta.fallbackTier ?? feed.fallbackTier, data?.rainMeta.excludedStationCount, data?.rainMeta.note),
     official: floodSourceCoverage(ewsFeed.data, hasDwrClassification, ewsFeed.fallbackTier, ewsFeed.excludedStationCount, ewsFeed.note),
   };
+  const coverageLabels = [
+    ["river", "น้ำ", "Water"],
+    ["rain", "ฝน", "Rain"],
+    ["official", "DWR", "DWR"],
+  ] as const;
   const { gauges, rain, freshWater, freshRain, near, staleWater, staleRain } = selectForBriefing(data?.gauges ?? [], data?.rain ?? [], now);
   const stale = !data || !freshWater.length || !freshRain.length || !freshTimestamp(data.generatedAt, now, 15 * 60_000) || !!feed.error || data.waterMeta.fallbackTier !== "live" || data.rainMeta.fallbackTier !== "live";
   const modelOld = !freshTimestamp(data?.weatherFetchedAt, now, 30 * 60_000);
@@ -111,6 +116,7 @@ export default function FloodWatchPage() {
   const historicalNear = near.length - currentNear.length;
   const highest = currentNear[0] ?? near[0]
     ?? priority(freshWater).find(g => freeboard(g) != null) ?? gauges[0];
+  const unknownBanks = gauges.filter(g => freeboard(g) == null).length;
   const margin = highest ? freeboard(highest) : null;
   const historical = highest && isStale(highest.observedAt, now);
   const waterSource = gaugeSource(data?.waterMeta.source, english ? "en" : "th");
@@ -130,7 +136,7 @@ export default function FloodWatchPage() {
     : historicalNear
       ? "สถานการณ์ปัจจุบันยังไม่ยืนยัน · ตรวจสอบระดับใกล้ตลิ่งที่เคยวัดกับเจ้าหน้าที่"
       : stale
-        ? "ข้อมูลขาดช่วง/กำลังโหลด — ยังสรุปสถานการณ์ไม่ได้"
+        ? "ข้อมูลยังไม่ครบ · ยังสรุปสถานการณ์ไม่ได้"
         : "ติดตามสถานีและฝนต่อเนื่อง — ไม่มีสัญญาณไม่เท่ากับปลอดภัย";
   const status = <div className={`flood-watch-status ${near.length || activeOfficialWarning ? "flood-watch-status--watch" : ""} ${activeOfficialWarning ? "flood-watch-status--official" : ""}`} role="status"><strong>{activeOfficialWarning ? ewsStatus : nearStatus}</strong>{activeOfficialWarning && <span>{nearStatus}</span>}{!activeOfficialWarning && <span className="flood-watch-official">{ewsStatus}</span>}{near.length > 0 && stale && <span>ข้อมูลบางแหล่งขาดช่วง — ไม่ลบล้างระดับน้ำที่ตรวจวัดได้ / Incomplete coverage does not cancel observed near-bank water.</span>}<small>{ewsFeed.fallbackTier === "unavailable" ? "DWR ไม่พร้อม · ระบบจะลองใหม่" : `DWR ดึงข้อมูล ${date(ewsFeed.loadedAt)}`}</small></div>;
   useEffect(() => { document.documentElement.lang = english ? "en" : "th"; }, [english]);
@@ -170,7 +176,20 @@ export default function FloodWatchPage() {
     </section>}
     <div className="flood-watch-utilities">
       <details className="flood-watch-source-detail">
-        <summary>{english ? "Data sources" : "แหล่งข้อมูล"}</summary>
+        <summary>
+          <span className="watch-sources-title">{english ? "Sources" : "แหล่งข้อมูล"} <span aria-hidden="true">▾</span></span>
+          {coverageLabels.map(([key, th, en]) => {
+            const {state, usable, total} = floodSourceStatus(floodSources[key], now);
+            const checking = state === "checking";
+            const current = state === "current" && total > 0 && usable > 0;
+            const value = current ? `${usable}/${total}`
+              : checking ? "…" : state === "retained" ? (english ? "Cached" : "ข้อมูลเก่า")
+              : (english ? "No recent data" : "ไม่พร้อม");
+            return <span key={key} className="watch-source" data-state={current ? "current" : state}>
+              {english ? en : th} <b>{value}</b>
+            </span>;
+          })}
+        </summary>
         <p>{english ? "Briefing generated" : "ประมวลผล"} {date(data?.generatedAt, english ? "en" : "th")}</p>
         <p>{english ? "FloodDash context" : "ข้อมูลประกอบจาก FloodDash"} · {
           data?.context.wetness || data?.context.rainTrend || data?.context.tmd
@@ -197,6 +216,7 @@ export default function FloodWatchPage() {
     {copy && <p role="status">{copy}</p>}
     {english && <section lang="en" aria-label="English operational summary">
       <h2>Station evidence · Nakhon Si Thammarat</h2>
+      {unknownBanks > 0 && <p>{unknownBanks} stations have no verified bank distance and are excluded from bank ranking.</p>}
       <p><strong>{currentNear.length
         ? `${currentNear.length} current station(s) within 0.30 m of the bank or above it. Verify with local officers now.`
         : historicalNear
@@ -231,6 +251,7 @@ export default function FloodWatchPage() {
     <div hidden={english} className="flood-watch-layout"><section className="flood-watch-main">
       <section aria-label="ระดับน้ำที่ต้องติดตาม">
         <h2>สถานีที่ต้องติดตาม</h2>
+        {unknownBanks > 0 && <p className="watch-bank-note">ไม่ทราบระยะถึงตลิ่ง {unknownBanks} สถานี · ไม่นำมาจัดอันดับ</p>}
         <div className="flood-watch-table">
           <table>
             <thead><tr><th scope="col">สถานี / ทางน้ำ</th><th scope="col">ระดับเทียบตลิ่ง</th><th scope="col">เวลาที่วัด / แนวโน้ม</th></tr></thead>
@@ -244,7 +265,7 @@ export default function FloodWatchPage() {
           </table>
         </div>
         {!gauges.length && <p>ไม่มีข้อมูลสถานีน้ำเลย — ห้ามอ่านว่าแม่น้ำปกติ</p>}
-        <p className="flood-watch-table-note">ค่าระยะติดลบหมายถึงสูงกว่าตลิ่ง · 30 ซม. คือเกณฑ์จัดลำดับการตรวจของเวร · ไม่ใช่ทุกสถานีไหลเข้าตัวเมือง</p>
+        <p className="flood-watch-table-note">30 ซม. คือเกณฑ์จัดลำดับการตรวจของเวร · ไม่ใช่ทุกสถานีไหลเข้าตัวเมือง</p>
         {staleWater > 0 && <p className="flood-watch-gap">{staleWater} สถานีในชุดข้อมูลมีข้อมูลเก่าหรือไม่ทราบเวลาวัด</p>}
       </section>
       <section aria-label="สถานีระดับน้ำ DWR เทียบเกณฑ์เตือนของ DWR">
