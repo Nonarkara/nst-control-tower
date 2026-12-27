@@ -173,3 +173,37 @@ it("retries an early DWR 522 once and requires a real station response", async (
   expect((await pending).features[0].status).toBe(3);
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+it("recovers a cold display from an early 522 and shares recent evidence when regional storage misses", async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-06T08:00:00Z"));
+  const { fetchEwsStations, probeEwsStations } = await import("./dwrEws");
+  vi.stubGlobal("caches", { default: { match: async () => undefined, put: async () => {} } });
+  const row = { stn: "NST", status: 2, province: "นครศรีธรรมราช", latitude: "8.4",
+    longitude: "99.9", date: "06/11/69 14:45 น." };
+  const request = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 522 }))
+    .mockResolvedValueOnce(Response.json([row]))
+    .mockResolvedValueOnce(Response.json([{ ...row, status: 3 }]))
+    .mockResolvedValue(new Response(null, { status: 522 }));
+  vi.stubGlobal("fetch", request);
+  const first = fetchEwsStations();
+  await vi.advanceTimersByTimeAsync(800);
+  expect((await first).features[0].status).toBe(2);
+  await vi.advanceTimersByTimeAsync(10_000);
+  const probe = await probeEwsStations();
+  expect(probe.features[0].status).toBe(3);
+  expect((await fetchEwsStations()).features[0].status).toBe(3);
+  await vi.advanceTimersByTimeAsync(61_000);
+  const { withCacheLifetime } = await import("../lib/cache");
+  const pending: Promise<unknown>[] = [];
+  const cached = await withCacheLifetime(work => pending.push(work), fetchEwsStations);
+  await Promise.all(pending);
+  expect(cached.meta).toMatchObject({ fallbackTier: "cache", fetchedAt: probe.meta.fetchedAt });
+  expect(cached.features[0].observedAt).toBe(probe.features[0].observedAt);
+  expect(request).toHaveBeenCalledTimes(4);
+  const retained = await fetchEwsStations();
+  expect(retained.meta).toMatchObject({ fallbackTier: "cache", fetchedAt: probe.meta.fetchedAt });
+  expect(retained.features[0].status).toBe(3);
+});

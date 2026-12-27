@@ -93,7 +93,8 @@ async function fetchTide(): Promise<FloodOperations["tide"]> {
   }, 1800, true);
 }
 
-async function readObservation<T>(work: Promise<NormalizedFeed<T>>, source: string): Promise<NormalizedFeed<T>> {
+async function readObservation<T>(load: () => Promise<NormalizedFeed<T>>, source: string): Promise<NormalizedFeed<T>> {
+  const work = Promise.resolve().then(load);
   try {
     return await withinOperationsDeadline(work, 20_000);
   } catch {
@@ -108,8 +109,8 @@ async function readObservation<T>(work: Promise<NormalizedFeed<T>>, source: stri
  * cannot discard completed observations from the briefing. */
 export async function fetchFloodObservations() {
   const [water, rain] = await Promise.all([
-    readObservation<WaterGauge>(fetchWaterGauges(), "thaiwater-waterlevel"),
-    readObservation<RainfallStation>(fetchRainfall(), "thaiwater-rain"),
+    readObservation<WaterGauge>(fetchWaterGauges, "thaiwater-waterlevel"),
+    readObservation<RainfallStation>(fetchRainfall, "thaiwater-rain"),
   ]);
   return { water, rain };
 }
@@ -132,8 +133,12 @@ export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperat
     ]);
     const gaps: string[] = [];
     const result = <T>(r: PromiseSettledResult<T>, name: string): T | null => { if (r.status === "fulfilled") return r.value; gaps.push(name); return null; };
-    const f = result(weather, "Hourly rain/wind model unavailable"); const t = result(tide, "Coastal model unavailable");
-    const c = result(context, "FloodDash context unavailable"); const cams = result(cameras, "Municipal camera inventory unavailable")?.features.filter(c => c.category === "water") ?? [];
+    const f = result(weather, "Hourly rain/wind model unavailable");
+    const t = result(tide, "Coastal model unavailable");
+    const c = result(context, "FloodDash context unavailable");
+    const inventory = result(cameras, "Municipal camera inventory unavailable");
+    const cams = Array.isArray(inventory?.features) ? inventory.features.filter(c => c?.category === "water") : [];
+    if (inventory && !Array.isArray(inventory.features)) gaps.push("Municipal camera inventory unavailable");
     return {
       weather: f?.points ?? [], weatherFetchedAt: f?.fetchedAt ?? null, tide: t,
       context: c ?? { fetchedAt: new Date().toISOString(), wetness: null, rainTrend: null, tmd: null, errors: ["FloodDash context unavailable"] },
@@ -141,7 +146,16 @@ export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperat
       gaps: [...gaps, ...(c?.errors ?? [])],
     };
   }, 600, true);
-  const [{water: w, rain: r}, context] = await Promise.all([observationsWork, contextWork]);
+  const optional = contextWork.catch(error => {
+    console.error("Flood briefing context failed", error);
+    const gap = "Supplementary flood context unavailable";
+    return {
+      weather: [], weatherFetchedAt: null, tide: null,
+      context: { fetchedAt: new Date().toISOString(), wetness: null, rainTrend: null, tmd: null, errors: [gap] },
+      cameraCounts: { total: 0, online: 0, unknown: 0 }, gaps: [gap],
+    };
+  });
+  const [{water: w, rain: r}, context] = await Promise.all([observationsWork, optional]);
   const gaps = [...context.gaps];
   if (!w.features.length) gaps.push("No usable river-gauge observations");
   if (!r.features.length) gaps.push("No usable rain-gauge observations");

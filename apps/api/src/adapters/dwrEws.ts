@@ -162,6 +162,10 @@ async function dwrCacheDeadline<T>(work: Promise<T>, ms = 1000): Promise<T> {
  * there to stop a hang, not to throw away a good snapshot.
  */
 const SNAPSHOT_READ_MS = 4000;
+const DISPLAY_BUDGET_MS = 21_000;
+// An active probe and the display can share evidence within an isolate even
+// when the regional Cache API misses. Never substitute a snapshot for a probe.
+let lastGood: NormalizedFeed<EwsStation> | undefined;
 
 /**
  * The shared last-good snapshot, read on its own — separate from the live
@@ -216,6 +220,9 @@ async function loadEwsSnapshot(cache: DwrCache | undefined, key: Request): Promi
   const feed = await fetchEwsInner();
   if (!feed.features.length || feed.meta.fallbackTier !== "live") throw new Error("DWR EWS returned no NST stations");
   const hasCurrentWarningEvidence = feed.features.some(row => hasDwrClassification(row) && isCurrentObservation(row.observedAt));
+  if (hasCurrentWarningEvidence && (!lastGood || Date.parse(feed.meta.fetchedAt) >= Date.parse(lastGood.meta.fetchedAt))) {
+    lastGood = feed;
+  }
   if (cache && hasCurrentWarningEvidence) await finishBackgroundWork(dwrCacheDeadline(cache.put(key, Response.json(feed, {
     headers: {"cache-control": `public, max-age=${STALE_SERVE_S}`},
   }))).catch(err => {console.warn("DWR snapshot write failed", (err as Error).message);}));
@@ -226,7 +233,11 @@ async function loadEwsSnapshot(cache: DwrCache | undefined, key: Request): Promi
 async function fetchEwsShared(): Promise<NormalizedFeed<EwsStation>> {
   const cache = floodSnapshotCache();
   const key = new Request(DWR_SNAPSHOT_KEY);
-  const snapshot = await readEwsSnapshot(cache, key);
+  const shared = await readEwsSnapshot(cache, key);
+  const localAge = lastGood ? Date.now() - Date.parse(lastGood.meta.fetchedAt) : NaN;
+  const snapshot: SnapshotRead = lastGood && localAge >= 0 && localAge <= STALE_SERVE_S * 1000
+    && (shared.kind !== "hit" || localAge < shared.age)
+    ? { kind: "hit", feed: lastGood, age: localAge } : shared;
   if (snapshot.kind === "hit") {
     if (snapshot.age <= TTL*1000) return snapshot.feed;
     const retained = asSnapshot(snapshot.feed);
@@ -240,7 +251,7 @@ async function fetchEwsShared(): Promise<NormalizedFeed<EwsStation>> {
     await finishBackgroundWork(refresh, false);
     return retained;
   }
-  return loadEwsSnapshot(cache,key);
+  return loadWithEarlyRetry(cache, key);
 }
 
 // DWR serves the whole country in one response. A slow transfer must still
@@ -264,8 +275,13 @@ async function withinEwsBudget<T>(work: Promise<T>, ms: number): Promise<T> {
 export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
   try {
     const work = cached(EWS_CACHE_KEY, TTL, fetchEwsShared, STALE_SERVE_S, true);
-    return ageEwsFeed(await withinEwsBudget(work, 18_000));
+    const feed = ageEwsFeed(await withinEwsBudget(work, DISPLAY_BUDGET_MS));
+    if (lastGood && Date.parse(lastGood.meta.fetchedAt) > Date.parse(feed.meta.fetchedAt)) {
+      return ageEwsFeed(lastGood);
+    }
+    return feed;
   } catch (err) {
+    if (lastGood && ageEwsFeed(lastGood).features.length) return ageEwsFeed(asSnapshot(lastGood));
     // The origin is down. If a last-good snapshot exists, serve it — an
     // outage must not blank the official layer while its own last reading is
     // still in hand. It is marked as a snapshot, never as live.
@@ -300,17 +316,22 @@ export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
  */
 export async function probeEwsStations(): Promise<NormalizedFeed<EwsStation>> {
   const cache = floodSnapshotCache();
+  const probe = loadWithEarlyRetry(cache, new Request(DWR_SNAPSHOT_KEY));
+  return ageEwsFeed(await withinEwsBudget(probe, DISPLAY_BUDGET_MS));
+}
+
+async function loadWithEarlyRetry(cache: DwrCache | undefined, key: Request) {
   const started = Date.now();
-  const load = () => loadEwsSnapshot(cache, new Request(DWR_SNAPSHOT_KEY));
-  const probe = load().catch(async (error: unknown) => {
-    // Only retry an early upstream 5xx. Never race an in-flight request,
-    // retry a throttle, extend the active deadline or substitute cached data.
+  try {
+    return await loadEwsSnapshot(cache, key);
+  } catch (error) {
+    // A throttled or slow source gets no second request. The outer deadline
+    // covers both attempts and keeps late successes available for later reads.
     if (Date.now() - started > 8_000 || !(error instanceof Error)
         || !/non-OK 5\d{2}\b/.test(error.message)) throw error;
     await new Promise(resolve => setTimeout(resolve, 750));
-    return load();
-  });
-  return ageEwsFeed(await withinEwsBudget(probe, 21_000));
+    return loadEwsSnapshot(cache, key);
+  }
 }
 
 // Throws on any failure so cachedWithStale serves the last good snapshot.
