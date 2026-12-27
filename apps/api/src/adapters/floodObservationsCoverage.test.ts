@@ -187,3 +187,19 @@ it("includes FloodDash context in the first briefing and reuses it on the next r
   expect(second.context).toEqual(first.context);
   expect(fetch.mock.calls.filter(([url]) => url.startsWith("https://flood.nonarkara.org"))).toHaveLength(3);
 });
+
+it("keeps the briefing's observations when the optional context cache rejects", async () => {
+  vi.mocked(fetchRelay).mockResolvedValue({ generated_at: fetchedAt, water: [water], rain: [rain] });
+  const cache = await import("../lib/cache.js");
+  const spy = vi.spyOn(cache, "cachedWithStale").mockRejectedValueOnce(new Error("context cache failure"));
+  try {
+    const { fetchFloodOperations } = await import("./floodOperations.js");
+    const result = (await fetchFloodOperations()).features[0];
+    expect(result.gauges).toHaveLength(1);
+    expect(result.rain).toHaveLength(1);
+    expect(result.gaps).toContain("Supplementary flood context unavailable");
+    expect(result.context.tmd).toBeNull();
+  } finally {
+    spy.mockRestore();
+  }
+});
