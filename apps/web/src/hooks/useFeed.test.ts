@@ -120,3 +120,10 @@ it("retains a recent operational seed with its original age and scenario identit
   vi.stubGlobal("window", {localStorage:{getItem:()=>JSON.stringify({savedAt:Date.now(),state:{...state,fallbackTier:"scenario"}})}});
   expect(readLocal("/api/mayor-desk", 15 * 60_000)).toMatchObject({loadedAt:stamp,ageMinutes:17,fallbackTier:"scenario"});
 });
+
+it("does not immediately hammer a rate-limited service",async()=>{
+  const request=vi.fn(async()=>new Response("slow down",{status:429}));
+  vi.stubGlobal("fetch",request);
+  await expect(fetchWithRetry("/api/test",new AbortController().signal)).rejects.toThrow("429");
+  expect(request).toHaveBeenCalledTimes(1);
+});
