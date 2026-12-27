@@ -200,6 +200,7 @@ export default function FloodWatchPage() {
         <FloodSourceDetails sources={floodSources} now={now} thai={!english} />
       </details>
       <div className="flood-watch-actions">
+        <a href={english ? "/city-compare?lang=en" : "/city-compare"}>{english ? "Compare stations" : "เทียบสถานี"}</a>
         <a href="/flood-map">{english ? "Terrain and flood map" : "แผนที่ภูมิประเทศและน้ำท่วม"}</a>
         <button aria-label={english ? "Refresh data" : "ปรับปรุงข้อมูล"} onClick={() => { feed.refetch(); ewsFeed.refetch(); }}>{english ? "Refresh" : "ปรับปรุง"}</button>
         <button aria-label={english ? "Copy Thai brief" : "คัดลอกส่งต่อให้นายกฯ"} disabled={!data} onClick={async () => {

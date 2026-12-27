@@ -1,3 +1,4 @@
+import { nextPoll, operational } from "./feedSchedule";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FallbackTier, NormalizedFeed } from "@nst/shared";
 
@@ -134,7 +135,7 @@ export async function fetchWithRetry<T>(url: string, signal: AbortSignal, isFirs
       return await fetchOnce<T>(url, signal, timeoutMs);
     } catch (err) {
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      if (err instanceof HttpError && err.status < 500 && err.status !== 429) throw err;
+      if (err instanceof HttpError && err.status < 500) throw err;
       lastErr = err;
     }
     if (i < retries) await retryDelay(800 * (i + 1), signal);
@@ -174,7 +175,23 @@ export function useFeed<T>(path: string, pollMs: number, requestTimeoutMs?: numb
       return;
     }
 
+    const priority = operational(path, interval);
+    let deferred = false;
+    const offline = () => {
+      clearTimeout(pollId);
+      deferred = true;
+      inflight.current?.abort();
+      setState(prev => ({ ...ageState(prev), error: "Offline", retained: !!prev.loadedAt,
+        fallbackTier: prev.loadedAt ? retainedTier(prev.fallbackTier) : "unavailable" }));
+    };
     const run = async () => {
+      if (cancelled) return;
+      if (navigator.onLine === false) return offline();
+      if (!priority && document.hidden) {
+        deferred = true;
+        return;
+      }
+      deferred = false;
       clearTimeout(pollId);
       inflight.current?.abort();
       const ctrl = new AbortController();
@@ -212,7 +229,12 @@ export function useFeed<T>(path: string, pollMs: number, requestTimeoutMs?: numb
             source: json.meta.source,
             excludedStationCount: json.meta.excludedStationCount,
           };
-          writeLocal(path, next);
+          // A clock tick alone must not rewrite an entire geographic dataset.
+          if (prev.loadedAt !== next.loadedAt || prev.fallbackTier !== next.fallbackTier ||
+              prev.source !== next.source || prev.note !== next.note ||
+              prev.excludedStationCount !== next.excludedStationCount || prev.retained) {
+            writeLocal(path, next);
+          }
           return next;
         });
       } catch (err) {
@@ -234,15 +256,31 @@ export function useFeed<T>(path: string, pollMs: number, requestTimeoutMs?: numb
         });
       } finally {
         // A poll never cancels its own slow request; the next starts after settlement.
-        if (!cancelled && inflight.current === ctrl) pollId = setTimeout(run, failCount.current > 0 ? Math.min(interval, 30_000) : interval);
+        if (!cancelled && inflight.current === ctrl && !deferred) {
+          pollId = setTimeout(run, nextPoll(interval, failCount.current, priority));
+        }
       }
     };
+    const resume = () => {
+      if (document.hidden && !priority) return;
+      setState(ageState);
+      if (!deferred || navigator.onLine === false) return;
+      deferred = false;
+      // Spread reconnects across clients and let the water feeds go first.
+      pollId = setTimeout(run, Math.floor(Math.random() * (priority ? 750 : 8000)));
+    };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
     runRef.current = run;
 
     void run();
     const ageId = setInterval(() => setState(ageState), 60_000);
     return () => {
       cancelled = true;
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
       clearTimeout(pollId);
       clearInterval(ageId);
       inflight.current?.abort();

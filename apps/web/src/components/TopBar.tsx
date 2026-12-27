@@ -317,6 +317,8 @@ export function TopBar({
         <MoreMenu
           items={[
             // Phones hide the header buttons; the mayor still needs the flood briefing.
+            { label: "Urban atlas / ผังเมือง", group: "Operations", onSelect: () => window.location.assign("/city-atlas") },
+            { label: "Compare stations / เทียบสถานี", group: "Operations", onSelect: () => window.location.assign("/city-compare") },
             { label: "Flood watch / เฝ้าระวังน้ำท่วม", group: "Operations", mobileOnly: true, onSelect: () => window.location.assign("/flood-ops") },
             { label: "Research paper / งานวิจัย", group: "Help", mobileOnly: true, ariaLabel: "Open the research paper about this system — preprint, PDF", onSelect: () => window.location.assign("/research") },
             { label: "Mayor's desk / โต๊ะทำงานนายกฯ", group: "Operations", mobileOnly: true, ariaLabel: "Open the mayor's desk — this morning's situation, warnings and news in one screen", onSelect: () => window.location.assign("/mayor-desk") },

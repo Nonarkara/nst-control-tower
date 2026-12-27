@@ -7,10 +7,18 @@ let localCache: FloodSnapshotCache | undefined;
 
 /** In Studio Node development the two flood snapshot keys have no Worker Cache API. */
 export function enableLocalFloodSnapshots(): void {
-  const snapshots = new Map<string, Response>();
+  // Store a consumed body, not a growing chain of unread stream clones.
+  const snapshots = new Map<string, { bytes: ArrayBuffer; init: ResponseInit }>();
   localCache = {
-    async match(request) { return snapshots.get(request.url)?.clone(); },
-    async put(request, response) { snapshots.set(request.url, response.clone()); },
+    async match(request) {
+      const saved = snapshots.get(request.url);
+      return saved && new Response(saved.bytes, saved.init);
+    },
+    async put(request, response) {
+      const init = { status: response.status, statusText: response.statusText, headers: new Headers(response.headers) };
+      const bytes = await response.arrayBuffer();
+      snapshots.set(request.url, { bytes, init });
+    },
   };
 }
 
