@@ -46,7 +46,7 @@ import { fetchNationalWaterways } from "./adapters/waterways.js";
 import { fetchHistoricalRainfall } from "./adapters/historicalRain.js";
 import { fetchHiiMonthlyHistory, fetchNationalFloodProne } from "./adapters/floodProne.js";
 import { fetchUnosit2021Exposure } from "./adapters/unosatExposure.js";
-import { fetchEwsStations, probeEwsStations } from "./adapters/dwrEws.js";
+import { fetchEwsStations, probeEwsStations, verifiedEwsSnapshot } from "./adapters/dwrEws.js";
 import { fetchRidReservoirs } from "./adapters/rid.js";
 import { fetchFlights } from "./adapters/flights.js";
 import { fetchDatagoPoints, fetchDatagoDatasets, fetchReservoirs, fetchDisasterStats, fetchFahfon, fetchProvincialKPIs } from "./adapters/datago.js";
@@ -76,7 +76,11 @@ import twinApp from "./routes/twin.js";
 import floodRiskVillagesApp from "./routes/flood-risk-villages.js";
 import damageHotspotsApp from "./routes/damage-hotspots.js";
 
+import { withDwrStorage } from "./lib/dwrSnapshot.js";
+export { DwrSnapshot } from "./lib/dwrSnapshot.js";
+
 type Bindings = {
+  DWR_SNAPSHOT?: DurableObjectNamespace;
   ENVIRONMENT?: string;
   /** Commit the worker was deployed from (set by CI: wrangler deploy --var GIT_SHA:…). */
   GIT_SHA?: string;
@@ -138,7 +142,8 @@ app.use(
 app.use("/api/*", async (c, next) => {
   let ctx: ExecutionContext | undefined;
   try { ctx = c.executionCtx as ExecutionContext; } catch { /* Node and in-process tests have no Worker context. */ }
-  return ctx ? withCacheLifetime((promise) => ctx!.waitUntil(promise), next) : next();
+  return ctx ? withCacheLifetime((promise) => ctx!.waitUntil(promise),
+    () => withDwrStorage(c.env.DWR_SNAPSHOT, next)) : next();
 });
 
 app.use("/api/*", bodyLimit({ maxSize: 256 * 1024 }));
@@ -415,7 +420,13 @@ app.get("/api/flood/gauges", async (c) => safeFeed(c, fetchFloodGauges, "flood-g
 app.get("/api/flood/dam", async (c) => safeFeed(c, fetchDamStatus, "flood-dam"));
 app.get("/api/water/gauges", async (c) => safeFeed(c, fetchWaterGauges, "thaiwater-gauges"));
 app.get("/api/water/rain", async (c) => safeFeed(c, fetchRainfall, "thaiwater-rain"));
-app.get("/api/water/ews", async (c) => safeFeed(c, fetchEwsStations, "dwr-ews"));
+app.get("/api/water/ews", async (c) => {
+  if (c.req.query("snapshot") === "verified") {
+    c.header("Cache-Control", "no-store");
+    return safeFeed(c, verifiedEwsSnapshot);
+  }
+  return safeFeed(c, fetchEwsStations, "dwr-ews");
+});
 app.get("/api/water/reservoirs-rid", async (c) => safeFeed(c, fetchRidReservoirs, "rid-reservoirs"));
 app.get("/api/water/national-waterways", async (c) => safeFeed(c, fetchNationalWaterways, "national-waterways"));
 app.get("/api/flood/operations", async (c) => safeFeed(c, fetchFloodOperations, "flood-operations"));
