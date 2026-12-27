@@ -1,4 +1,5 @@
-import { floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading } from "@nst/shared";
+import { currentRisk, currentRivers } from "./lib/regionalEvidence";
+import { verifiedBank, floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading } from "@nst/shared";
 import { validGeoAsset } from "./lib/geoAsset";
 import { isCurrentObservation } from "@nst/shared";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
@@ -1627,7 +1628,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     const id = setInterval(() => setObservationNow(Date.now()), 60_000);
     return () => clearInterval(id);
   }, []);
-  const currentGauges = useMemo(() => waterGaugesFeed.fallbackTier === "scenario" ? [] : waterGaugesFeed.data.filter(g => isCurrentObservation(g.observedAt, observationNow)), [waterGaugesFeed.data, waterGaugesFeed.fallbackTier, observationNow]);
+  const currentGauges = useMemo(() => waterGaugesFeed.fallbackTier === "scenario" ? [] : waterGaugesFeed.data.filter(g => isCurrentObservation(g.observedAt, observationNow)).map(verifiedBank), [waterGaugesFeed.data, waterGaugesFeed.fallbackTier, observationNow]);
   const currentRain = useMemo(() => waterRainFeed.fallbackTier === "scenario" ? [] : waterRainFeed.data.filter(r => isCurrentObservation(r.observedAt, observationNow)), [waterRainFeed.data, waterRainFeed.fallbackTier, observationNow]);
   const waterGauges = { ...waterGaugesFeed, data: currentGauges };
   const waterRain = { ...waterRainFeed, data: currentRain };
@@ -1781,8 +1782,10 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   // useFeed's MAX_SAFE_INTERVAL_MS clamp) even though this is static 2021 data.
   const unosatExposure = useFeed<UnositRecord>(`${API_BASE}/api/flood/unosat-2021`, 7 * 24 * 60 * 60_000);
   const historicalRainfall = useFeed<HistoricalRainfallRecord>(`${API_BASE}/api/rainfall/historical`, 24 * 60 * 60_000);
-  const southernRisk = useFeed<SouthernFloodRiskFeed>(`${API_BASE}/api/flood/south/risk`, 5 * 60_000);
-  const southernRivers = useFeed<SouthernRiverCascadeFeed>(`${API_BASE}/api/flood/south/rivers`, 3 * 60 * 60_000);
+  const southernRisk = useFeed<SouthernFloodRiskFeed>(`${API_BASE}/api/flood/south/risk`, 2 * 60_000, 25_000, 15 * 60_000);
+  const southernRivers = useFeed<SouthernRiverCascadeFeed>(`${API_BASE}/api/flood/south/rivers`, 10 * 60_000, 25_000, 30 * 60_000);
+  const regionalRisk = currentRisk(southernRisk, Date.now());
+  const currentCascade = currentRivers(southernRivers, Date.now());
   const floodRiskVillages = useFeed<FloodRiskVillage>(`${API_BASE}/api/flood-risk-villages`, 24 * 60 * 60_000);
   const damageHotspots = useFeed<DamageHotspotSummary>(`${API_BASE}/api/damage-hotspots`, 7 * 24 * 60 * 60_000);
   const flights = useFeed<FlightFids>(`${API_BASE}/api/flights`, 90 * 60_000);
@@ -2342,10 +2345,10 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
       out.push(floodGaugesLayer(floodGauges.data) as Layer);
     if (enabledLayers.has("dam-status") && damStatus.data.length > 0)
       out.push(damStatusLayer(damStatus.data) as Layer);
-    if (enabledLayers.has("south-province-watch") && southernRisk.data[0]?.provinces.length)
-      out.push(southProvinceWatchLayer(southernRisk.data[0].provinces) as Layer);
-    if (enabledLayers.has("south-river-cascade") && southernRivers.data[0]?.reaches.length)
-      out.push(...southRiverCascadeLayer(southernRivers.data[0].reaches));
+    if (enabledLayers.has("south-province-watch") && regionalRisk)
+      out.push(southProvinceWatchLayer(regionalRisk.provinces) as Layer);
+    if (enabledLayers.has("south-river-cascade") && currentCascade)
+      out.push(...southRiverCascadeLayer(currentCascade.reaches));
 
     // Distance grid (1·5·10 km)
     if (enabledLayers.has("distance-grid")) {
@@ -2375,7 +2378,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     conflictIncidents.data, floodGauges.data, damStatus.data,
     waterGauges.data, waterRain.data, ewsStations.data, ewsMap,
     air4thai.data, airQuality.data,
-    southernRisk.data, southernRivers.data,
+    regionalRisk, currentCascade,
     thaDeeFlow, levelPosts.data, floodExtent.data, evacRows,
     watershedSummaries,
     currentBasins,
@@ -2999,13 +3002,13 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
 
         <RailSection sectionKey="southern-flood-intel" lens={lens} title="Southern Flood Intel">
           <SouthernFloodIntel
-            risk={southernRisk.data[0] ?? null}
-            rivers={southernRivers.data[0] ?? null}
-            ageMinutes={southernRisk.ageMinutes ?? southernRivers.ageMinutes}
-            fallbackTier={
-              southernRisk.fallbackTier === "loading" ? undefined
-              : southernRisk.fallbackTier ?? (southernRivers.fallbackTier === "loading" ? undefined : southernRivers.fallbackTier)
-            }
+            risk={regionalRisk}
+            rivers={currentCascade}
+            riskLoading={southernRisk.fallbackTier === "loading"}
+            riversLoading={southernRivers.fallbackTier === "loading"}
+            riskTime={southernRisk.loadedAt}
+            riverTime={southernRivers.loadedAt}
+            onRetry={() => { southernRisk.refetch(); southernRivers.refetch(); }}
           />
         </RailSection>
 

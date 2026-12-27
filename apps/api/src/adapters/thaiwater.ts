@@ -9,7 +9,7 @@
  * fetchRainfall: 130 rainfall telemetry stations, 1h and 24h accumulations.
  */
 
-import { hasRainReading, hasRiverReading, isCurrentObservation, type NormalizedFeed, type RainfallStation, type WaterGauge } from "@nst/shared";
+import { verifiedBank, hasRainReading, hasRiverReading, isCurrentObservation, type NormalizedFeed, type RainfallStation, type WaterGauge } from "@nst/shared";
 import { cacheAgeMinutes, hasCacheEntry, cachedWithStale as cached } from "../lib/cache.js";
 import { ageOperationalFeed } from "../lib/operationalFeed.js";
 import { observeGaugeTrend, recordGaugeSample } from "../lib/gaugeHistory.js";
@@ -222,7 +222,7 @@ const computeWaterGauges = async (mode: WaterSourceMode = "display"): Promise<No
         dischargeCms: num(entry.discharge) ?? num(entry.flow_rate),
         qmaxCms: num(s?.qmax),
       };
-    }).filter((g) => g.lat !== 0 && g.lng !== 0);
+    }).map(verifiedBank).filter((g) => g.lat !== 0 && g.lng !== 0);
     const { live: features, silent } = dropSilent(placed, Date.parse(fetchedAt));
     if (!features.some(row => isCurrentObservation(row.observedAt) && hasRiverReading(row))) return fallback();
 

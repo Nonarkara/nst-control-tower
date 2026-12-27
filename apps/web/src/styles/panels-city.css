@@ -1087,3 +1087,6 @@ button.pred-strip:hover { background: var(--ground); border-color: var(--line); 
 .evac-preview { margin: 0; padding-inline-start: var(--s-5); }
 .evac-preview li { margin-block: var(--s-2); }
 .evac-priorities-list > summary { min-height: 44px; align-content: center; cursor: pointer; }
+
+.sfi-coverage { font-size: var(--text-sm); font-variant-numeric: tabular-nums; line-height: 1.5; }
+.sfi-gap { color: var(--warn); border-inline-start: 3px solid currentColor; padding-inline-start: var(--s-2); }

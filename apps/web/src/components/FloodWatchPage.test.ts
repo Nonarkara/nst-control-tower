@@ -81,3 +81,11 @@ it("unknown or implausibly future clocks never render a numeric observation age"
  for(const raw of ["", "invalid",minutesAgo(-6)]) expect(observationAgeMinutes(raw,NOW)).toBe("—");
  expect(observationAgeMinutes(minutesAgo(30),NOW)).toBe(30);
 });
+
+it("does not rank an unverified zero bank above a measured warning", () => {
+  const bad = gauge({id:"datum", bankMsl:0, levelMsl:25.67, diffFromBank:25.67});
+  const real = gauge({id:"measured", bankMsl:0.73, levelMsl:1.04, diffFromBank:0.31});
+  const result = selectForBriefing([bad, real], [], NOW);
+  expect(result.near.map(g => g.id)).toEqual(["measured"]);
+  expect(result.gauges[1]).toMatchObject({diffFromBank:null, levelMsl:25.67});
+});

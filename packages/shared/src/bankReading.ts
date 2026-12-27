@@ -1,3 +1,13 @@
+import type { WaterGauge } from "./types.js";
+
+// On HII rows with min_bank=0 the reported difference can simply repeat
+// the MSL reading. Require a verified datum before ranking those stations.
+// Preserve measured elevation, situation level and warning thresholds.
+export function verifiedBank(gauge: WaterGauge): WaterGauge {
+  if (gauge.bankMsl !== 0) return gauge;
+  return { ...gauge, bankMsl: null, diffFromBank: null };
+}
+
 type ReadingLanguage = "th" | "en";
 
 export function bankDistance(diffFromBank: number | null, lang: ReadingLanguage) {

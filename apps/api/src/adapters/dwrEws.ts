@@ -300,7 +300,16 @@ export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
  */
 export async function probeEwsStations(): Promise<NormalizedFeed<EwsStation>> {
   const cache = floodSnapshotCache();
-  const probe = loadEwsSnapshot(cache, new Request(DWR_SNAPSHOT_KEY));
+  const started = Date.now();
+  const load = () => loadEwsSnapshot(cache, new Request(DWR_SNAPSHOT_KEY));
+  const probe = load().catch(async (error: unknown) => {
+    // Only retry an early upstream 5xx. Never race an in-flight request,
+    // retry a throttle, extend the active deadline or substitute cached data.
+    if (Date.now() - started > 8_000 || !(error instanceof Error)
+        || !/non-OK 5\d{2}\b/.test(error.message)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 750));
+    return load();
+  });
   return ageEwsFeed(await withinEwsBudget(probe, 21_000));
 }
 

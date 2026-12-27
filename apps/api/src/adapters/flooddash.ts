@@ -22,7 +22,9 @@ import { bangkokIso } from "./floodDashRelay.js";
 import { NST_CANAL_GLOFAS_THRESHOLDS } from "./flood.js";
 
 const TTL_RISK = 5 * 60;
-const TTL_RIVERS = 3 * 60 * 60;
+// Revalidate model retrieval before the 30-minute operator freshness limit.
+// Model dates are separate from the fetch clock.
+const TTL_RIVERS = 15 * 60;
 
 const TW_WL = "https://api-v3.thaiwater.net/api/v1/thaiwater30/public/waterlevel_load";
 const TW_RAIN = "https://api-v3.thaiwater.net/api/v1/thaiwater30/public/rain_24h";
@@ -541,7 +543,8 @@ export function buildSouthernCascade(glofasResults: (GlofasDaily | null)[]): Sou
     const daily = glofasResults[i]?.daily;
     const times = daily?.time ?? [];
     const qArr = daily?.river_discharge ?? [];
-    const today = num(qArr[0]);
+    const first = num(qArr[0]);
+    const today = first != null && first >= 0 ? first : null;
     const valid = qArr.map((v) => num(v)).filter((v): v is number => v != null && v > 0);
     const peak = valid.length ? Math.max(...valid) : null;
     const peakIdx = peak != null ? qArr.findIndex((v) => num(v) === peak) : -1;
@@ -704,16 +707,20 @@ export async function fetchSouthernRiverCascade(): Promise<NormalizedFeed<Southe
       const url = `${GLOFAS}?latitude=${lats}&longitude=${lngs}&daily=river_discharge&forecast_days=14`;
       const json = await fetchJsonOrThrow<GlofasDaily | GlofasDaily[]>(url);
       const results = Array.isArray(json) ? json : [json];
+      // Position identifies each basin. An incomplete batch could shift a
+      // reading to a different river, so reject it before pairing the rows.
+      if (results.length !== SOUTHERN_REACHES.length) throw Error("Incomplete GloFAS response");
       const feed = buildSouthernCascade(results);
-      const hasData = feed.reaches.some((r) => r.discharge != null);
+      const count = feed.reaches.filter(r => r.discharge != null).length;
+      if (!count) throw Error("No GloFAS readings");
       return {
         features: [feed],
         meta: {
           source: "flooddash-south-rivers",
           fetchedAt,
           ageMinutes: cacheAgeMinutes(fetchedAt),
-          fallbackTier: hasData ? "live" : "unavailable",
-          note: `${feed.reaches.length} southern GloFAS reaches`,
+          fallbackTier: "live",
+          note: `${count}/${feed.reaches.length} southern GloFAS reaches`,
         },
       };
     } catch {
@@ -728,5 +735,6 @@ export async function fetchSouthernRiverCascade(): Promise<NormalizedFeed<Southe
         },
       };
     }
-  });
+  }, 1800, false, (feed: NormalizedFeed<SouthernRiverCascadeFeed>) =>
+    Date.now() - Date.parse(feed.meta.fetchedAt) <= 30 * 60_000);
 }

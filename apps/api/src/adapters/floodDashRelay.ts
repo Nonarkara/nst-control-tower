@@ -123,7 +123,7 @@ export function mapRelayWater(rows: RelayWater[]): { gauges: WaterGauge[]; silen
       silent++;
       continue;
     }
-    const bank = r.meta?.min_bank ?? null;
+    const bank = r.meta?.min_bank === 0 ? null : r.meta?.min_bank ?? null;
     const level = r.wl_msl ?? null;
     const rate = r.indicator?.rise_m_h;
     gauges.push({
