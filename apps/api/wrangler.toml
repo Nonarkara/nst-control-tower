@@ -25,3 +25,11 @@ ENVIRONMENT = "production"
 # of English with no explanation.
 [ai]
 binding = "AI"
+
+[[durable_objects.bindings]]
+name = "DWR_SNAPSHOT"
+class_name = "DwrSnapshot"
+
+[[migrations]]
+tag = "dwr-snapshot-v1"
+new_sqlite_classes = ["DwrSnapshot"]

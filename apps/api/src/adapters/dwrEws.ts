@@ -16,6 +16,7 @@
 
 import { hasDwrClassification, isCurrentObservation, type NormalizedFeed, type EwsStation } from "@nst/shared";
 import { cacheAgeMinutes, finishBackgroundWork, hasCacheEntry, cachedWithStale as cached } from "../lib/cache.js";
+import { DWR_RETENTION_SECONDS, readDwrSnapshot, writeDwrSnapshot } from "../lib/dwrSnapshot.js";
 import { floodSnapshotCache } from "../lib/floodSnapshotCache.js";
 import { ageOperationalFeed } from "../lib/operationalFeed.js";
 import { fetchJsonOrThrow } from "./common.js";
@@ -127,7 +128,7 @@ function status(raw: number | string | null | undefined): EwsStation["status"] |
 
 /** Retain last-good evidence for up to six hours while DWR is down.
  * Delivered station freshness still uses the unchanged two-hour operational window. */
-const STALE_SERVE_S = 6 * 3600;
+const STALE_SERVE_S = DWR_RETENTION_SECONDS;
 
 /** Longer retention is historical evidence only; current comparisons stay at two hours. */
 function ageEwsFeed(feed: NormalizedFeed<EwsStation>): NormalizedFeed<EwsStation> {
@@ -223,6 +224,11 @@ async function loadEwsSnapshot(cache: DwrCache | undefined, key: Request): Promi
   if (hasCurrentWarningEvidence && (!lastGood || Date.parse(feed.meta.fetchedAt) >= Date.parse(lastGood.meta.fetchedAt))) {
     lastGood = feed;
   }
+  if (hasCurrentWarningEvidence) {
+    await finishBackgroundWork(dwrCacheDeadline(writeDwrSnapshot(feed), 4000).catch(error => {
+      console.warn("DWR durable write failed", error.message);
+    }));
+  }
   if (cache && hasCurrentWarningEvidence) await finishBackgroundWork(dwrCacheDeadline(cache.put(key, Response.json(feed, {
     headers: {"cache-control": `public, max-age=${STALE_SERVE_S}`},
   }))).catch(err => {console.warn("DWR snapshot write failed", (err as Error).message);}));
@@ -230,17 +236,44 @@ async function loadEwsSnapshot(cache: DwrCache | undefined, key: Request): Promi
 }
 /** A cold Worker can use the last-good shared snapshot through a DWR522.
  * Cache reads retain source/observation clocks and explicitly identify cache. */
+async function readDurableEvidence(): Promise<SnapshotRead> {
+  try {
+    const stored = await dwrCacheDeadline(readDwrSnapshot(), SNAPSHOT_READ_MS);
+    if (!stored) return { kind: "miss" };
+    const feed = asSnapshot(stored);
+    feed.meta.note = "DWR last-good snapshot from durable storage. Verify station observation times.";
+    return { kind: "hit", feed, age: Date.now() - Date.parse(feed.meta.fetchedAt) };
+  } catch (error) {
+    console.warn("DWR durable read failed", (error as Error).message);
+    return { kind: "failed", reason: "Durable snapshot read failed" };
+  }
+}
+
+/** Read-only continuity check for operators. This route never initiates a poll. */
+export async function verifiedEwsSnapshot(): Promise<NormalizedFeed<EwsStation>> {
+  const stored = await readDurableEvidence();
+  if (stored.kind === "hit") return ageEwsFeed(stored.feed);
+  return { features: [], meta: {
+    source: "dwr-ews", fetchedAt: new Date().toISOString(), ageMinutes: 0,
+    fallbackTier: "unavailable", note: stored.kind === "failed" ? stored.reason : "No verified DWR snapshot available",
+  } };
+}
+
 async function fetchEwsShared(): Promise<NormalizedFeed<EwsStation>> {
   const cache = floodSnapshotCache();
   const key = new Request(DWR_SNAPSHOT_KEY);
-  const shared = await readEwsSnapshot(cache, key);
+  let shared = await readEwsSnapshot(cache, key);
+  if (shared.kind !== "hit" || shared.age > TTL * 1000) {
+    const durable = await readDurableEvidence();
+    if (durable.kind === "hit" && (shared.kind !== "hit" || durable.age < shared.age)) shared = durable;
+  }
   const localAge = lastGood ? Date.now() - Date.parse(lastGood.meta.fetchedAt) : NaN;
   const snapshot: SnapshotRead = lastGood && localAge >= 0 && localAge <= STALE_SERVE_S * 1000
     && (shared.kind !== "hit" || localAge < shared.age)
     ? { kind: "hit", feed: lastGood, age: localAge } : shared;
   if (snapshot.kind === "hit") {
     if (snapshot.age <= TTL*1000) return snapshot.feed;
-    const retained = asSnapshot(snapshot.feed);
+    const retained = snapshot.feed.meta.fallbackTier === "cache" ? snapshot.feed : asSnapshot(snapshot.feed);
     const refresh = loadEwsSnapshot(cache, key).catch(err => {
       console.warn("DWR background refresh failed", (err as Error).message);
       return retained;
