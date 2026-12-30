@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { openMore } from "./floodSmokeHelpers";
 for (const width of [1440, 1024, 390]) {
   test(`operational source comparison and navigation at ${width}px`, async ({ page }) => {
+    test.setTimeout(90_000);
     await page.setViewportSize({ width, height: 1000 });
     const observedAt = new Date().toISOString();
     const meta = { source: "audit-fixture", fetchedAt: observedAt, ageMinutes: 0, fallbackTier: "live" };

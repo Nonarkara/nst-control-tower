@@ -34,6 +34,14 @@ export const test = base.extend({
       const url = new URL(route.request().url());
       if (url.origin !== expectedOrigin) return route.abort();
       const path = url.pathname;
+      // WAQI is a raster endpoint. Match the Worker's transparent fallback tile.
+      if (/^\/api\/air\/waqi\/\d+\/\d+\/\d+(?:\.png)?$/.test(path)) {
+        return route.fulfill({
+          contentType: "image/png",
+          headers: { "Access-Control-Allow-Origin": "*" },
+          body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==", "base64"),
+        });
+      }
       let body: unknown = {
         features: [], items: [], events: [], count: 0,
         meta: { source: "smoke-fixture", fetchedAt: new Date().toISOString(), ageMinutes: 0, fallbackTier: "unavailable", note: "No upstream data in UI smoke tests" },

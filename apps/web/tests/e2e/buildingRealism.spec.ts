@@ -18,7 +18,18 @@ for (const width of [1440, 1024, 390]) {
     if (width <= 1100) await page.getByRole("tab", { name: /^MAP/ }).click();
     await openMore(page);
     await page.getByRole("button", { name: "Show Wat Mahathat in 3D", exact: true }).click();
-    await expect.poll(async () => page.evaluate(() => (window as unknown as { __mapCam?: { latitude: number } }).__mapCam?.latitude)).toBeCloseTo(8.4109925, 5);
+    // The first 3D frame can block the renderer while it tessellates city roofs.
+    // Require the entire temple camera command in one sample, including its pitch.
+    type Camera = { latitude: number; longitude: number; pitch: number; zoom: number };
+    await expect.poll(() => page.evaluate(() => (window as Window & { __mapCam?: Camera }).__mapCam), {
+      timeout: 20_000,
+      message: "Wat Mahathat should command the temple center and 3D framing",
+    }).toMatchObject({
+      latitude: expect.closeTo(8.4109925, 5),
+      longitude: expect.closeTo(99.96619375, 5),
+      pitch: 60,
+      zoom: 18.2,
+    });
     // The way back to 2D has to exist at every width. Below 1100px the shell
     // is the mobile form: the display preferences — the 2D/3D switch among
     // them — live in the More menu, so the way back is one menu away. It is
