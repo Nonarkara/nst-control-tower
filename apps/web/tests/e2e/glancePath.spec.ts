@@ -10,17 +10,18 @@ for (const width of [390,1024,1440]) test(`map entry, evidence exit and keyboard
   // Explicit synthetic UI case; no production observations are restamped.
   const stamp=new Date().toISOString();
   const meta={source:"synthetic glance test",fetchedAt:stamp,ageMinutes:43,fallbackTier:"cache"};
-  const gauge={id:"glance-test",name:"สะพานนางพระยา-บางหลวง ชุมชนปากนคร (ข้อมูลทดสอบ)",stationCode:"TEST",amphoe:"เมืองนครศรีธรรมราช",riverName:"คลองทดสอบ",lat:8.43,lng:100.03,levelMsl:.62,diffFromBank:-.11,fullnessPct:96,trend:"rising",observedAt:stamp};
+  const gauge={id:"glance-test",name:"สะพานนางพระยา-บางหลวง ชุมชนปากนคร (ข้อมูลทดสอบ)",stationCode:"TEST",amphoe:"เมืองนครศรีธรรมราช",riverName:"คลองทดสอบ",lat:8.43,lng:100.03,levelMsl:.62,bankMsl:.73,diffFromBank:-.11,fullnessPct:96,trend:"rising",observedAt:stamp};
   let missing=false,critical=false;
-  await page.route("**/api/water/gauges?**",r=>r.fulfill({json:{meta:{...meta,fetchedAt:new Date(Date.parse(stamp)+(missing?2000:critical?1000:0)).toISOString()},features:[missing?{...gauge,observedAt:"2000-01-01T00:00:00Z"}:critical?{...gauge,diffFromBank:.1,fullnessPct:102,situationLevel:5}:gauge]}}));
+  await page.route("**/api/water/gauges?**",r=>r.fulfill({json:{meta:{...meta,fetchedAt:new Date(Date.parse(stamp)+(missing?2000:critical?1000:0)).toISOString()},features:[missing?{...gauge,observedAt:"2000-01-01T00:00:00Z"}:critical?{...gauge,levelMsl:.83,diffFromBank:.1,fullnessPct:102,situationLevel:5}:gauge]}}));
   await page.route("**/geo/nst/terrain-grid.json",r=>r.fulfill({json:{cellLng:1,cellLat:1,cells:[]}}));
   await page.goto("/",{waitUntil:"domcontentloaded"});
   await expect(page.locator('.map-host')).toBeVisible({timeout:30_000});
   if(width<=1100){
-    await expect(page.getByRole('tab',{name:/^MAP/})).toHaveAttribute('aria-selected','true');
-    await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('ต่ำกว่าตลิ่ง 11 ซม.');
-    await expect(page.getByRole('region',{name:'Water map readout'})).toContainText('cache');
-    const rail = await page.getByRole("region", { name: "Water map readout" }).evaluate(el => {
+    await expect(page.getByRole('tab',{name:'แผนที่',exact:true})).toHaveAttribute('aria-selected','true');
+    const readout=page.getByRole('region',{name:'ข้อมูลระดับน้ำ',exact:true});
+    await expect(readout).toContainText('ต่ำกว่าตลิ่ง 11 ซม.');
+    await expect(readout).toContainText('ข้อมูลเก็บล่าสุด');
+    const rail = await readout.evaluate(el => {
       const reading = el.getBoundingClientRect();
       const clock = el.querySelector(".map-situation__age")!.getBoundingClientRect();
       const action = el.querySelector("button")!.getBoundingClientRect();
@@ -34,27 +35,27 @@ for (const width of [390,1024,1440]) test(`map entry, evidence exit and keyboard
     expect(rail.tabsHeight).toBeLessThanOrEqual(50);
     expect(rail.readingBottom).toBeCloseTo(rail.tabsTop, 0);
 
-    await page.getByRole('button',{name:'More',exact:true}).press('Tab');
+    await page.getByRole('button',{name:'เพิ่มเติม',exact:true}).press('Tab');
     expect(await page.evaluate(()=>!!document.activeElement?.closest('[inert]'))).toBe(false);
   }else await expect(page.getByRole('button',{name:'Layers & news',exact:true})).toHaveAttribute('aria-expanded','false');
   await verifyMap('map');
   if(width<=1100){
-    await page.getByRole('region',{name:'Water map readout'}).getByRole('button').click();
+    await page.getByRole('region',{name:'ข้อมูลระดับน้ำ',exact:true}).getByRole('button').click();
     await expect(page.locator('#gauge-brief')).toBeFocused();
     await expect(page.locator('.map-area')).toHaveAttribute('inert','');
-    const brief = page.getByRole('region',{name:'Right now',exact:true});
+    const brief = page.getByRole('region',{name:'ข้อมูลระดับน้ำ',exact:true});
     await expect(brief).toContainText('11 ซม.');
     await expect(brief).toContainText('กำลังขึ้น');
     await expect(brief).toContainText('synthetic glance test');
     await expect(brief.getByRole('link', {name:'แนวทางตรวจพื้นที่ →'})).toHaveAttribute('href','/flood-ops#duty-actions');
     await shot('brief');
-    await page.getByRole('region',{name:'Right now',exact:true}).getByRole('button',{name:'ดูบนแผนที่',exact:true}).click();
+    await brief.getByRole('button',{name:'ดูบนแผนที่',exact:true}).click();
     await expect(page.locator('#city-map')).toBeFocused();
     const stationMarker = page.getByRole('button', {name: /หลักฐานสถานี.*TEST/});
     await expect(stationMarker).toBeInViewport({ratio:1});
     await stationMarker.click();
     await expect(page.locator('#gauge-brief')).toBeFocused();
-    await page.getByRole('tab',{name:/^LAYERS/}).click();
+    await page.getByRole('tab',{name:'ชั้นข้อมูล',exact:true}).click();
     await expect(page.getByRole('combobox',{name:'Advanced map views',exact:true})).toBeVisible();
     const inactive=await page.evaluate(()=>({mapBottom:document.querySelector('.map-host')!.getBoundingClientRect().bottom,navTop:document.querySelector('.mobile-nav')!.getBoundingClientRect().top}));
     expect(Math.abs(inactive.mapBottom-inactive.navTop)).toBeLessThan(1);
@@ -75,17 +76,18 @@ for (const width of [390,1024,1440]) test(`map entry, evidence exit and keyboard
     await expect(page.locator('.right-bar')).toHaveAttribute('inert','');
   }
   critical=true;await page.goto("/",{waitUntil:"domcontentloaded"});
-  await expect(page.locator(width<=1100?'.map-situation':'.situation-headline')).toContainText('วิกฤต');
+  await expect(page.locator(width<=1100?'.map-situation':'.situation-headline')).toContainText('เหนือตลิ่ง 10 ซม.');
   if(width<=1100) await expect(page.locator('.map-situation')).toContainText('ประสานเวรทันที');
+  else await expect(page.locator('.situation-headline')).toContainText('วิกฤต');
   await verifyMap('critical');
   missing=true;critical=false;await page.goto("/",{waitUntil:"domcontentloaded"});
-  await expect(page.locator(width<=1100?'.map-situation':'.situation-headline')).toContainText('ไม่มีข้อมูล');
+  await expect(page.locator(width<=1100?'.map-situation':'.situation-headline')).toContainText('ข้อมูลระดับน้ำเกิน 2 ชม.');
   await verifyMap('missing');
   const observation={generatedAt:stamp,gauges:[gauge],rain:[],waterMeta:meta,rainMeta:meta,weather:[],weatherFetchedAt:null,tide:null,context:{fetchedAt:stamp,wetness:null,rainTrend:null,tmd:null,errors:[]},cameraCounts:{total:0,online:0,unknown:0},gaps:['Synthetic missing-rain case']};
   await page.route('**/api/flood/operations?**',r=>r.fulfill({json:{meta,features:[observation]}}));
   await page.goto('/flood-ops',{waitUntil:'domcontentloaded'});
   await expect(page.locator('.flood-watch-focal')).toContainText('11 ซม.');
-  await expect(page.locator('.flood-watch-status')).toContainText('ไม่ลบล้างระดับน้ำ');
+  await expect(page.locator('.flood-watch-status')).toContainText('ข้อมูลบางแหล่งขาดช่วง · ยังต้องตรวจสอบระดับน้ำที่เคยวัดได้');
   const focal=await page.locator('.flood-watch-focal').boundingBox();
   expect(focal!.y+focal!.height).toBeLessThan(height-44);
   await expect(page.locator('.flood-watch-verify')).toBeInViewport();

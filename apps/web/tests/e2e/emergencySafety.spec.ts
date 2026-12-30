@@ -25,9 +25,12 @@ for (const width of [390, 1024, 1440]) {
     await page.keyboard.press("Escape");
     await expect(initialAlert).toHaveCount(0);
     if (width <= 1100) await page.getByRole("tab", {name:/^BRIEF/}).click();
-    const headline = page.getByRole("region", {name:"Right now", exact:true});
+    const headline = page.getByRole("region", {name:"Water observations", exact:true});
     await expect(headline).toContainText("Safety test station", {timeout:30_000});
-    await expect(headline).toContainText("overtopping time is not established");
+    const reference = headline.getByText("Reading and reference", { exact: true });
+    await reference.click();
+    await expect(headline.getByText(/overtopping time is not established/)).toBeVisible();
+    await reference.click();
     await expect(headline.getByRole("button", {name:"Show on map"})).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     let focus: {tag?: string; outline?: string | null} = {};
@@ -53,7 +56,8 @@ for (const width of [390, 1024, 1440]) {
     invalid = true;
     await page.reload();
     if (width <= 1100) await page.getByRole("tab", {name:/^BRIEF/}).click();
-    await expect(headline).toContainText("No water-gauge data", {timeout:30_000});
+    await expect(headline).toContainText("Gauge readings older than 2 h", {timeout:30_000});
+    await expect(headline).toContainText("Verify with the duty officer");
     await expect(headline).not.toContainText("No action needed");
     await shot("missing");
     if (width <= 1100) await page.getByRole("tab", {name:/^LAYERS/}).click();

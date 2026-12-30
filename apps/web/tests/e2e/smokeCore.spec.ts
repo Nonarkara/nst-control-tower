@@ -333,12 +333,13 @@ test.describe("Review fixes — phone and sticky mode", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
     await page.getByRole("tab", { name: /^BRIEF/ }).click();
-    const headline = page.getByRole("region", { name: "Right now" });
+    const headline = page.getByRole("region", { name: "Water observations", exact: true });
     await expect(headline).toBeVisible({ timeout: 20_000 });
     const show = headline.getByRole("button", { name: "Show on map" });
     await expect(show).toBeVisible({ timeout: 20_000 });
     await show.click();
-    await expect(page.getByRole("region", { name: "Right now" })).toBeHidden({ timeout: 5_000 });
+    await expect(headline).toBeHidden({ timeout: 5_000 });
+    await expect(page.getByRole("tab", { name: /^MAP/ })).toHaveAttribute("aria-selected", "true");
   });
 
   test("the mayor's desk is one tap from the phone Brief", async ({ page }) => {
@@ -421,21 +422,25 @@ test.describe("Headline language", () => {
   test("the TH toggle turns the whole headline card Thai", async ({ page }) => {
     await stub(page);
     await page.goto("/");
-    const card = page.getByRole("region", { name: "Right now" });
+    const card = page.getByRole("region", { name: "Water observations", exact: true });
     await expect(card).toContainText("13 cm below bank · Rising", { timeout: 20_000 });
+    await expect(card).toContainText("Verify with the duty officer");
     await page.getByRole("button", { name: /Switch to Thai/ }).click();
-    await expect(card).toContainText("ต่ำกว่าตลิ่ง 13 ซม. · กำลังขึ้น");
-    await expect(card).toContainText("ยืนยันระดับน้ำกับเจ้าหน้าที่เวร");
-    await expect(card).not.toContainText("Confirm the reading with the duty officer.");
+    const thai = page.getByRole("region", { name: "ข้อมูลระดับน้ำ", exact: true });
+    await expect(thai).toContainText("ต่ำกว่าตลิ่ง 13 ซม. · กำลังขึ้น");
+    await expect(thai).toContainText("ตรวจยืนยันกับเจ้าหน้าที่เวร");
+    await expect(thai).not.toContainText("Verify with the duty officer");
   });
 
-  test("a Thai browser opens in Thai without touching the toggle", async ({ browser }) => {
-    const ctx = await browser.newContext({ locale: "th-TH" });
-    const page = await ctx.newPage();
-    await stub(page);
-    await page.goto("/");
-    await expect(page.getByRole("region", { name: "Right now" })).toContainText("ยืนยันระดับน้ำกับเจ้าหน้าที่เวร", { timeout: 20_000 });
-    await ctx.close();
+  test.describe("Thai browser", () => {
+    test.use({ locale: "th-TH" });
+    test("a Thai browser opens in Thai without touching the toggle", async ({ page }) => {
+      await stub(page);
+      await page.goto("/");
+      const thai = page.getByRole("region", { name: "ข้อมูลระดับน้ำ", exact: true });
+      await expect(thai).toContainText("ต่ำกว่าตลิ่ง 13 ซม. · กำลังขึ้น", { timeout: 20_000 });
+      await expect(thai).toContainText("ตรวจยืนยันกับเจ้าหน้าที่เวร");
+    });
   });
 });
 
@@ -456,7 +461,7 @@ for (const [width, height] of [[390, 844], [1024, 900], [1440, 900]]) {
       json: { features: [], meta: { ...meta, fallbackTier: "unavailable", note: "DWR origin unreachable" } },
     }));
     await page.goto("/");
-    const button = page.getByRole("button", { name: /Feeds 1\/3.*Open source details/ });
+    const button = page.getByRole("button", { name: /Feeds 2\/3 · 1 retained.*Open source details/ });
     await expect(button).toBeVisible();
     const bounds = await button.boundingBox();
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);

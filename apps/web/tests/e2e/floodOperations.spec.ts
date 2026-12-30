@@ -5,7 +5,7 @@ const stamp = new Date().toISOString();
 const meta = { source: "fixture", fetchedAt: stamp, ageMinutes: 0, fallbackTier: "live" };
 const observation = {
   generatedAt: stamp,
-  gauges: [{ id: "g1", name: "ปากนคร (ทดสอบ)", lat: 8.43, lng: 100.03, stationCode: "PTTEP3", levelMsl: .62, diffFromBank: -.11, situationLevel: 4, fullnessPct: 97.89, riverName: "คลองปากนคร", amphoe: "เมือง", trend: "falling", observedAt: stamp }],
+  gauges: [{ id: "g1", name: "ปากนคร (ทดสอบ)", lat: 8.43, lng: 100.03, stationCode: "PTTEP3", levelMsl: .62, bankMsl: .73, diffFromBank: -.11, situationLevel: 4, fullnessPct: 97.89, riverName: "คลองปากนคร", amphoe: "เมือง", trend: "falling", observedAt: stamp }],
   rain: [{ id: "r1", name: "ปากพนัง (ทดสอบ)", lat: 8.3, lng: 100.1, amphoe: "ปากพนัง", rain24h: 136.6, rain1h: 1.4, observedAt: stamp }],
   waterMeta: meta, rainMeta: meta, weather: [], weatherFetchedAt: stamp, tide: null,
   context: { fetchedAt: stamp, wetness: { api: 900, band: "saturated", asOf: stamp }, rainTrend: null, tmd: null, errors: [] },
@@ -66,7 +66,7 @@ test("known near-bank observations survive missing rain and invalid synthesis ti
   await page.route("**/api/flood/operations?**", r => r.fulfill({ json: { features: [{ ...observation, rain: [], generatedAt: "invalid", weatherFetchedAt: "2099-01-01T00:00:00Z" }], meta } }));
   await page.goto("/flood-ops");
   await expect(page.locator(".flood-watch-status strong")).toContainText("1 สถานีใกล้/ถึงตลิ่ง");
-  await expect(page.locator(".flood-watch-status")).toContainText("Incomplete coverage");
+  await expect(page.locator(".flood-watch-status")).toContainText("ข้อมูลบางแหล่งขาดช่วง · ยังต้องตรวจสอบระดับน้ำที่เคยวัดได้");
   await page.getByRole("button", { name: "English summary", exact: true }).click();
   const summary = page.getByRole("region", { name: "English operational summary" });
   await expect(summary).toContainText("within 0.30 m");
@@ -80,13 +80,16 @@ test("historical above-bank evidence keeps its timestamp without asserting a cur
   const old = new Date(Date.now() - 150 * 60_000).toISOString();
   const [gauge] = observation.gauges;
   const gauges = [
-    { ...gauge, diffFromBank: 0.1, trend: "rising", observedAt: old },
-    { ...gauge, id: "fresh-away", name: "Current station away from bank", diffFromBank: -0.94, observedAt: stamp },
+    { ...gauge, levelMsl: .83, diffFromBank: 0.1, trend: "rising", observedAt: old },
+    { ...gauge, id: "fresh-away", name: "Current station away from bank", bankMsl: 1.56, diffFromBank: -0.94, observedAt: stamp },
   ];
   await page.route("**/api/flood/operations?**", r => r.fulfill({ json: { features: [{ ...observation, gauges }], meta } }));
   await page.goto("/flood-ops");
   await expect(page.locator(".flood-watch-status strong")).toContainText("สถานการณ์ปัจจุบันยังไม่ยืนยัน");
-  await expect(page.locator(".flood-watch-focal")).toHaveCount(0);
+  // Only the current station belongs in the focal reading. The crossing stays in history.
+  await expect(page.locator(".flood-watch-station")).toContainText("Current station away from bank");
+  await expect(page.locator(".flood-watch-distance")).toHaveText("ต่ำกว่าตลิ่ง 94 ซม.");
+  await expect(page.locator(".flood-watch-focal")).not.toContainText("เหนือตลิ่ง");
   await page.getByRole("button", { name: "English summary", exact: true }).click();
   const summary = page.getByRole("region", { name: "English operational summary" });
   await expect(summary).toContainText("Current conditions unconfirmed");
@@ -111,7 +114,7 @@ test("last-good observations remain visible but are never presented as a live so
   await page.route("**/api/flood/operations?**",r=>r.fulfill({json:{features:[{...observation,waterMeta:cachedMeta,rainMeta:cachedMeta,gaps:["HII last-good snapshot; source refresh pending"]}],meta}}));
   await page.goto("/flood-ops");
   await expect(page.locator(".flood-watch-status strong")).toContainText("1 สถานีใกล้/ถึงตลิ่ง");
-  await expect(page.locator(".flood-watch-status")).toContainText("Incomplete coverage");
+  await expect(page.locator(".flood-watch-status")).toContainText("ข้อมูลบางแหล่งขาดช่วง · ยังต้องตรวจสอบระดับน้ำที่เคยวัดได้");
   await expect(page.locator(".flood-watch")).toContainText("last-good snapshot");
 });
 
