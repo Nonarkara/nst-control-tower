@@ -5,7 +5,7 @@ test.setTimeout(90_000);
 test.beforeEach(async ({ page }) => {
   // These contracts need the real map worker, not provider tile downloads or
   // a province-wide terrain mesh. Keep GPU/network work bounded in smoke CI.
-  await page.route("**/geo/nst/terrain-grid.json", route => route.fulfill({ json: { cellLng: 1, cellLat: 1, cells: [] } }));
+  await page.route(url => url.pathname === "/geo/nst/terrain-grid.json", route => route.fulfill({ json: { cellLng: 1, cellLat: 1, cells: [] } }));
   await page.route("https://services.arcgisonline.com/**", route => route.fulfill({
     contentType: "image/png",
     headers: { "Access-Control-Allow-Origin": "*" },

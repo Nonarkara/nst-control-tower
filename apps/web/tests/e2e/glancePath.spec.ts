@@ -13,7 +13,7 @@ for (const width of [390,1024,1440]) test(`map entry, evidence exit and keyboard
   const gauge={id:"glance-test",name:"สะพานนางพระยา-บางหลวง ชุมชนปากนคร (ข้อมูลทดสอบ)",stationCode:"TEST",amphoe:"เมืองนครศรีธรรมราช",riverName:"คลองทดสอบ",lat:8.43,lng:100.03,levelMsl:.62,bankMsl:.73,diffFromBank:-.11,fullnessPct:96,trend:"rising",observedAt:stamp};
   let missing=false,critical=false;
   await page.route("**/api/water/gauges?**",r=>r.fulfill({json:{meta:{...meta,fetchedAt:new Date(Date.parse(stamp)+(missing?2000:critical?1000:0)).toISOString()},features:[missing?{...gauge,observedAt:"2000-01-01T00:00:00Z"}:critical?{...gauge,levelMsl:.83,diffFromBank:.1,fullnessPct:102,situationLevel:5}:gauge]}}));
-  await page.route("**/geo/nst/terrain-grid.json",r=>r.fulfill({json:{cellLng:1,cellLat:1,cells:[]}}));
+  await page.route(url => url.pathname === "/geo/nst/terrain-grid.json",r=>r.fulfill({json:{cellLng:1,cellLat:1,cells:[]}}));
   await page.goto("/",{waitUntil:"domcontentloaded"});
   await expect(page.locator('.map-host')).toBeVisible({timeout:30_000});
   if(width<=1100){

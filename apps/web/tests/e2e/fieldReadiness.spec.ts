@@ -57,7 +57,7 @@ test("reconnecting refreshes station feeds while offline preserves the measured 
     fetches += 1;
     return route.fulfill({ json: {
       features: [{ id: "NST", name: "NST test gauge", lat: 8.44, lng: 100.01,
-        observedAt: observation, diffFromBank: -.11 }],
+        observedAt: observation, levelMsl: .62, bankMsl: .73, diffFromBank: -.11 }],
       meta: { source: "HII", fetchedAt: observation, ageMinutes: 0, fallbackTier: "live" },
     } });
   });

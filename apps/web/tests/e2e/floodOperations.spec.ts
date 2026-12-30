@@ -44,7 +44,8 @@ test("mobile map menu opens the flood watch without clipping", async ({ page }) 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await page.locator('[aria-controls="topbar-more-menu"]').click();
-  const watch = page.getByRole("button", { name: "Flood watch / เฝ้าระวังน้ำท่วม" });
+  const watch = page.locator("#topbar-more-menu").getByRole("button", { name: "Flood watch", exact: true });
+  await expect(watch).toBeInViewport({ ratio: 1 });
   await watch.click();
   await expect(page).toHaveURL(/\/flood-ops$/);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("เฝ้าระวังต้นน้ำ");
@@ -148,14 +149,16 @@ test("an official DWR alert in force leads the briefing and names the tier", asy
 test("a source that cannot be reached is not printed as no alert", async ({ page }) => {
   await page.route("**/api/water/ews?**", r => r.fulfill({ json: { features: [], meta: { ...meta, fallbackTier: "unavailable" } } }));
   await page.goto("/flood-ops");
-  await expect(page.locator(".flood-watch-status")).toContainText("ยังยืนยันสถานะเตือน DWR ไม่ได้");
+  await expect(page.locator(".flood-watch-status")).toContainText("ยังยืนยันสถานะเตือนล่าสุดจาก DWR ไม่ได้");
+  await expect(page.locator(".flood-watch-status")).toContainText("DWR ไม่พร้อม · ระบบจะลองใหม่");
+  await expect(page.locator(".flood-watch-status")).not.toContainText("ไม่พบสถานะเตือน DWR");
   await expect(page.locator(".flood-watch-status")).not.toContainText("ไม่มีประกาศเตือนจาก DWR");
 });
 
 test("nothing declared is stated as a checked result, not as silence", async ({ page }) => {
   await page.route("**/api/water/ews?**", r => r.fulfill({ json: { features: [{ ...ewsStation, status: 0, waterLevel: 2.94 }], meta } }));
   await page.goto("/flood-ops");
-  await expect(page.locator(".flood-watch-status")).toContainText("ไม่มีประกาศเตือนจาก DWR ขณะนี้ (ตรวจ 1 สถานีที่มีรายงานปัจจุบัน)");
+  await expect(page.locator(".flood-watch-status")).toContainText("ไม่พบสถานะเตือน DWR ใน 1 สถานีที่มีรายงานปัจจุบัน");
   await expect(page.locator(".flood-watch-main")).toContainText("เหลือ 1.06 ม.");
 });
 
@@ -202,7 +205,11 @@ for (const width of [390,1024,1440]) test(`retained DWR warnings stay historical
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
  if(process.env.NST_DESK_ARTIFACT_DIR){mkdirSync(process.env.NST_DESK_ARTIFACT_DIR,{recursive:true});await page.screenshot({path:`${process.env.NST_DESK_ARTIFACT_DIR}/dwr-retained-page-${width}.png`});await table.screenshot({path:`${process.env.NST_DESK_ARTIFACT_DIR}/dwr-retained-table-${width}.png`});}
  await page.getByRole('button',{name:'English summary',exact:true}).click();
- await expect(page.getByRole('region',{name:'English operational summary'})).toContainText('Latest DWR alert status unconfirmed');
+ const official = page.getByRole("region", { name: "Station to verify" }).getByRole("status");
+ await expect(official).toBeVisible();
+ await expect(official).toContainText("Latest DWR alert status unconfirmed");
+ await expect(official).toContainText(ewsStation.name);
+ await expect(official).not.toContainText("DWR has declared an alert");
 });
 
 test("a direct duty link scrolls to the instructions after the route loads", async ({ page }) => {

@@ -38,7 +38,6 @@ for (const width of [390, 1024, 1440]) {
     await page.getByRole('button', {name:'More',exact:true}).press("Tab");
     focus = await page.evaluate(() => ({ tag:document.activeElement?.tagName, outline:document.activeElement ? getComputedStyle(document.activeElement).outlineStyle : null }));
     expect(focus.tag).not.toBe("BODY");
-    if (width <= 1100) await page.getByRole("tab", {name:/^LAYERS/}).click();
     await openMapTools(page);
     await page.getByRole("combobox", {name:"Advanced map views",exact:true}).selectOption("flood");
     if (width <= 1100) await page.getByRole("tab", {name:/^BRIEF/}).click();
@@ -60,14 +59,13 @@ for (const width of [390, 1024, 1440]) {
     await expect(headline).toContainText("Verify with the duty officer");
     await expect(headline).not.toContainText("No action needed");
     await shot("missing");
-    if (width <= 1100) await page.getByRole("tab", {name:/^LAYERS/}).click();
     await openMapTools(page);
     await page.getByRole("combobox", {name:"Advanced map views",exact:true}).selectOption("flood");
     if (width <= 1100) await page.getByRole("tab", {name:/^BRIEF/}).click();
     await page.getByRole("button", {name:/OPS BOARD/}).click();
     const board = page.getByRole("dialog", {name:/Flood operations board/});
     await expect(board).toContainText("No current model ledger");
-    await expect(board).not.toContainText("overtop ~1h");
+    await expect(board).not.toContainText(/overtop ~1h|~1 ชม\.|cached test/);
     await shot("missing-model-board");
     await page.keyboard.press("Escape");
     await expect(board).toHaveCount(0);

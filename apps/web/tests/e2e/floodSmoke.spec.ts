@@ -1,11 +1,10 @@
 import { test, expect } from "./fixtures";
-import { ensureSectionOpen, selectLens, stubHiiSurvey } from "./floodSmokeHelpers";
+import { ensureSectionOpen, selectLens } from "./floodSmokeHelpers";
 
 test.setTimeout(90_000);
 
 test.describe("FLOOD lens — panel headers", () => {
   test("WaterPanel and UpstreamWatershed render their PanelHeader eyebrows", async ({ page }) => {
-    await stubHiiSurvey(page);
     await page.goto("/");
     await expect(page.locator(".map-host")).toBeVisible({ timeout: 20_000 });
 
@@ -20,7 +19,7 @@ test.describe("FLOOD lens — panel headers", () => {
     // WaterPanel and UpstreamWatershed live in the FLOOD lens rail. PanelHeader renders its title immediately,
     // even during loading state — so no API data is required.
     await expect(page.getByText(/WATER MONITORING/i).first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText(/WATERSHED/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("WATERSHED // UPSTREAM → CITY", { exact: true })).toBeVisible({ timeout: 10_000 });
     // The CV gauge watch panel mounts in the same section — its header is
     // unconditional, so it proves the wiring without any camera frames.
     await expect(page.getByText(/CCTV GAUGES/i).first()).toBeVisible({ timeout: 10_000 });
@@ -29,7 +28,6 @@ test.describe("FLOOD lens — panel headers", () => {
 
 test.describe("FLOOD COMMAND — God Mode scenario", () => {
   test("panel renders and the PABUK preset produces an impact readout", async ({ page }) => {
-    await stubHiiSurvey(page);
     await page.goto("/");
     await expect(page.locator(".map-host")).toBeVisible({ timeout: 20_000 });
 
@@ -61,7 +59,6 @@ test.describe("FLOOD COMMAND — God Mode scenario", () => {
 
 test.describe("Language toggle (EN/TH)", () => {
   test("switching to Thai localizes the FLOOD COMMAND panel and back", async ({ page }) => {
-    await stubHiiSurvey(page);
     await page.goto("/");
     await expect(page.locator(".map-host")).toBeVisible({ timeout: 20_000 });
 
@@ -93,7 +90,6 @@ test.describe("Language toggle (EN/TH)", () => {
 
 test.describe("SENSOR SITUATION — FloodDash + AirDash board", () => {
   test("situation board renders with Dr.Non attribution", async ({ page }) => {
-    await stubHiiSurvey(page);
     await page.goto("/");
     await expect(page.locator(".map-host")).toBeVisible({ timeout: 20_000 });
 
@@ -124,7 +120,6 @@ test.describe("SENSOR SITUATION — FloodDash + AirDash board", () => {
 
 test.describe("PEOPLE FIRST — who to move first", () => {
   test("ranks the village register and states where its numbers come from", async ({ page }) => {
-    await stubHiiSurvey(page);
     await page.goto("/");
     await expect(page.locator(".map-host")).toBeVisible({ timeout: 20_000 });
     await selectLens(page, "FLOOD");

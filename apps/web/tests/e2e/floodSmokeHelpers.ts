@@ -62,15 +62,15 @@ export async function selectLens(page: Page, label: string) {
 
 /** Serve the tiny HII fixtures so FLOOD COMMAND / PABUK never pulls the 2.1 MB survey. */
 export async function stubHiiSurvey(page: Page) {
-  await page.route("**/geo/nst/hii/road-levels.geojson", async (route) => {
+  await page.route(url => url.pathname === "/geo/nst/hii/road-levels.geojson", async (route) => {
     await route.fulfill({ path: "tests/e2e/fixtures/road-levels.mini.geojson", contentType: "application/geo+json" });
   });
-  await page.route("**/geo/nst/hii/flood-marks.geojson", async (route) => {
+  await page.route(url => url.pathname === "/geo/nst/hii/flood-marks.geojson", async (route) => {
     await route.fulfill({ path: "tests/e2e/fixtures/flood-marks.mini.geojson", contentType: "application/geo+json" });
   });
   // Empty waterways FC — the real 1.9 MB extract is what pegs the GPU after
   // selectLens(FLOOD) and starves every subsequent click in CI / headless.
-  await page.route("**/geo/nst/waterways.geojson", async (route) => {
+  await page.route(url => url.pathname === "/geo/nst/waterways.geojson", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/geo+json",

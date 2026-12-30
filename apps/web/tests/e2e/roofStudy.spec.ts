@@ -12,11 +12,18 @@ test("aerial-reviewed roof forms render with provenance and no geometry errors",
     { id: "way/766207684", shape: "temple-tiered" },
   ];
   const fc = JSON.parse(readFileSync("public/geo/nst/buildings.geojson", "utf8"));
-  for (const example of examples) {
+  // Render the four reviewed polygons and keep the searchable names on the
+  // actual OSM features. Match versioned geometry URLs by pathname.
+  const features = examples.map((example, index) => {
     const f = fc.features.find((f: { properties: { id: string } }) => f.properties.id === example.id);
-    f.properties.nameEn = `Roof sample ${examples.indexOf(example) + 1}`;
-  }
-  await page.route("**/geo/nst/buildings.geojson", r => r.fulfill({ json: fc }));
+    if (!f) throw new Error(`Missing reviewed building ${example.id}`);
+    return { ...f, properties: { ...f.properties, nameEn: `Roof sample ${index + 1}` } };
+  });
+  const infill = JSON.parse(readFileSync("public/geo/nst/buildings-infill.geojson", "utf8"));
+  await page.route(url => url.pathname === "/geo/nst/buildings.geojson", r => r.fulfill({ json: { ...fc, features } }));
+  await page.route(url => url.pathname === "/geo/nst/buildings-infill.geojson", r => r.fulfill({ json: { ...infill, features: infill.features.slice(0, 1) } }));
+  await page.route(url => url.pathname === "/geo/nst/terrain-grid.json", r => r.fulfill({ json: { cellLng: 1, cellLat: 1, cells: [] } }));
+  await page.route("https://services.arcgisonline.com/**", route => route.abort());
   const errors: string[] = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error" && /building-roofs|municipality-buildings|tessellat|shader/i.test(m.text())) errors.push(m.text()); });

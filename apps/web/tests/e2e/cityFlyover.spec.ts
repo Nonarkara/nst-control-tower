@@ -1,6 +1,8 @@
 import { test, expect } from "./fixtures";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+const buildings = JSON.parse(readFileSync("public/geo/nst/buildings.geojson", "utf8"));
+const mappedFixture = { ...buildings, features: buildings.features.slice(0, 24) };
 const infill = JSON.parse(readFileSync("public/geo/nst/buildings-infill.geojson", "utf8"));
 const coverageFixture = { ...infill, features: infill.features.slice(0, 1) };
 
@@ -8,9 +10,11 @@ const coverageFixture = { ...infill, features: infill.features.slice(0, 1) };
 test.describe.configure({ timeout: 90_000 });
 test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  // Full asset integrity/geometry is tested in unit tests; UI tests need one
-  // source-backed example, not 17k software-rendered buildings per viewport.
-  await page.route("**/geo/nst/buildings-infill.geojson", route => route.fulfill({ json: coverageFixture }));
+  // Keep both source collections small for software WebGL. geometryRequest
+  // appends a content hash on preview builds, including asset retries.
+  await page.route(url => url.pathname === "/geo/nst/buildings.geojson", route => route.fulfill({ json: mappedFixture }));
+  await page.route(url => url.pathname === "/geo/nst/terrain-grid.json", route => route.fulfill({ json: { cellLng: 1, cellLat: 1, cells: [] } }));
+  await page.route(url => url.pathname === "/geo/nst/buildings-infill.geojson", route => route.fulfill({ json: coverageFixture }));
   await page.route("https://services.arcgisonline.com/**", route => route.abort());
 });
 // Release WebGL tile resources before browser-context trace teardown.
@@ -64,8 +68,8 @@ for (const width of [390, 1024, 1440]) {
 }
 test("malformed critical assets fail closed and do not claim coverage or a flood result", async ({ page }) => {
   test.setTimeout(90_000);
-  await page.route("**/geo/nst/buildings-infill.geojson", route => route.fulfill({ json: {} }));
-  await page.route("**/geo/nst/hii/road-levels.geojson", route => route.fulfill({ json: {} }));
+  await page.route(url => url.pathname === "/geo/nst/buildings-infill.geojson", route => route.fulfill({ json: {} }));
+  await page.route(url => url.pathname === "/geo/nst/hii/road-levels.geojson", route => route.fulfill({ json: {} }));
   await page.goto("/?demo=city");
   const controls = page.getByRole("region", { name: "City flyover controls" });
   await expect(controls).toContainText("Satellite-derived infill unavailable", { timeout: 45_000 });
