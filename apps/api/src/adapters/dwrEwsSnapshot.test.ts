@@ -105,7 +105,8 @@ it("promotes the next successful origin read while a warm isolate serves retaine
   vi.setSystemTime(now);
   const { fetchEwsStations, DWR_SNAPSHOT_KEY } = await import("./dwrEws");
   const { withCacheLifetime } = await import("../lib/cache");
-  const retained = { ...snapshot, meta: { ...snapshot.meta, fetchedAt: "2026-11-06T07:58:00.000Z" } };
+  const retained = { features: [{ ...snapshot.features[0], id: "RECOVERED", observedAt: "2026-11-06T07:30:00.000Z" }],
+    meta: { ...snapshot.meta, fetchedAt: "2026-11-06T07:58:00.000Z" } };
   vi.stubGlobal("caches", cachesFor(DWR_SNAPSHOT_KEY, retained));
   const fetch = vi.fn()
     .mockResolvedValueOnce(new Response("origin timeout", { status: 522 }))
@@ -206,4 +207,104 @@ it("recovers a cold display from an early 522 and shares recent evidence when re
   const retained = await fetchEwsStations();
   expect(retained.meta).toMatchObject({ fallbackTier: "cache", fetchedAt: probe.meta.fetchedAt });
   expect(retained.features[0].status).toBe(3);
+});
+
+it("replays 15:04 across two isolates with a newer durable cancellation, one read and one slow refresh per pair", async () => {
+  vi.useFakeTimers();
+  const now = Date.parse("2026-12-29T15:04:00+07:00");
+  vi.setSystemTime(now);
+  const feed = (minutes: number, age: number, status: number) => ({
+    meta: { ...snapshot.meta, fetchedAt: new Date(now - minutes * 60_000).toISOString() },
+    features: Array.from({ length: 86 }, (_, i) => ({ id: "private-" + i, status, statusKnown: true,
+      observedAt: new Date(now - (i < 80 ? age : 200) * 60_000).toISOString(), stale: false })),
+  });
+  const read = vi.fn(async () => Response.json(feed(5, 20, 0)));
+  const namespace = { idFromName: () => "test", get: () => ({ fetch: read }) } as unknown as DurableObjectNamespace;
+  const origin = vi.fn(async () => {
+    await new Promise(resolve => setTimeout(resolve, 5000));
+    return new Response(null, { status: 522 });
+  });
+  const log = vi.spyOn(console, "info");
+  vi.stubGlobal("fetch", origin);
+  for (const region of [1, 2]) {
+    vi.resetModules();
+    const { fetchEwsStations, DWR_SNAPSHOT_KEY } = await import("./dwrEws");
+    const { setCache, withCacheLifetime } = await import("../lib/cache");
+    const { withDwrStorage } = await import("../lib/dwrSnapshot");
+    if (region === 1) setCache("dwr-ews", feed(86, 130, 3), -1);
+    vi.stubGlobal("caches", cachesFor(DWR_SNAPSHOT_KEY, feed(region === 1 ? 10 : 86, 130, 3)));
+    const background: Promise<unknown>[] = [];
+    const display = () => withCacheLifetime(p => background.push(p), () => withDwrStorage(namespace, fetchEwsStations));
+    const [first, second] = await Promise.all([display(), display()]);
+    expect(first.meta).toMatchObject({ fallbackTier: "cache", fetchedAt: feed(5, 20, 0).meta.fetchedAt });
+    expect(first.features.filter(row => !row.stale && row.status === 0)).toHaveLength(80);
+    expect(second).toEqual(first);
+    await display();
+    expect(read).toHaveBeenCalledTimes(region);
+    expect(origin).toHaveBeenCalledTimes(region);
+    await vi.advanceTimersByTimeAsync(5000);
+    await Promise.all(background);
+  }
+  expect(JSON.stringify(log.mock.calls)).not.toContain("private-");
+});
+
+it("keeps exact observation and retrieval boundaries while a refresh is pending", async () => {
+  vi.useFakeTimers();
+  vi.resetModules();
+  const now = Date.parse("2026-12-29T15:04:00+07:00");
+  vi.setSystemTime(now);
+  const { fetchEwsStations, DWR_SNAPSHOT_KEY } = await import("./dwrEws");
+  const { withCacheLifetime } = await import("../lib/cache");
+  const pending: Promise<unknown>[] = [];
+  const display = () => withCacheLifetime(p => pending.push(p), fetchEwsStations);
+  const clock = (age: number) => new Date(now - age).toISOString();
+  const saved = { meta: { ...snapshot.meta, fetchedAt: clock(120_000) },
+    features: [-1, 0, 1].map(offset => ({ id: String(offset), statusKnown: true, status: 3,
+      observedAt: clock(7_200_000 + offset), stale: false })) };
+  vi.stubGlobal("caches", cachesFor(DWR_SNAPSHOT_KEY, saved));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 522 })));
+  expect((await display()).features.map(row => row.stale)).toEqual([false, false, true]);
+  await Promise.all(pending.splice(0));
+  vi.setSystemTime(Date.parse(saved.meta.fetchedAt) + 21_600_000 - 1);
+  expect((await display()).features).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect((await display()).features).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(1);
+  const expired = display();
+  await vi.advanceTimersByTimeAsync(751);
+  expect((await expired).meta.fallbackTier).toBe("unavailable");
+  await Promise.all(pending);
+});
+
+it("preserves a warning across a peer update and accepts a later explicit withdrawal", async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  const now = Date.parse("2026-12-29T15:04:00+07:00");
+  vi.setSystemTime(now);
+  const { fetchEwsStations, DWR_SNAPSHOT_KEY } = await import("./dwrEws");
+  const { setCache } = await import("../lib/cache");
+  const stamp = (ms: number) => new Date(now + ms).toISOString();
+  const row = (id: string, age: number, status: number) =>
+    ({ id, observedAt: stamp(-age), status, statusKnown: true, stale: false });
+  const prior = { meta: { ...snapshot.meta, fetchedAt: stamp(-80_000) },
+    features: [row("warning", 100_000, 3), row("peer", 100_000, 1)] };
+  setCache("dwr-ews", prior, -1);
+  const incoming = { meta: { ...snapshot.meta, fetchedAt: stamp(-1000) },
+    features: [row("warning", 110_000, 0), row("peer", 10_000, 2)] };
+  const cache = cachesFor(DWR_SNAPSHOT_KEY, incoming);
+  vi.stubGlobal("caches", cache);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 522 })));
+  const mixed = await fetchEwsStations();
+  expect(mixed.meta.fallbackTier).toBe("cache");
+  expect(mixed.features).toMatchObject([{ status: 3, retainedFetchedAt: prior.meta.fetchedAt }, { status: 2 }]);
+  await vi.advanceTimersByTimeAsync(61_000);
+  cache.store.set(DWR_SNAPSHOT_KEY, Response.json({ meta: { ...snapshot.meta, fetchedAt: stamp(60_000) },
+    features: [row("peer", -55_000, 2)] }));
+  const partial = await fetchEwsStations();
+  expect(partial.features.find(r => r.id === "warning")).toMatchObject({ status: 3, retainedFetchedAt: prior.meta.fetchedAt });
+  await vi.advanceTimersByTimeAsync(61_000);
+  cache.store.set(DWR_SNAPSHOT_KEY, Response.json({ meta: { ...snapshot.meta, fetchedAt: stamp(120_000) },
+    features: [row("warning", -110_000, 0), row("peer", 30_000, 1)] }));
+  const withdrawn = await fetchEwsStations();
+  expect(withdrawn.features).toMatchObject([{ status: 0, statusKnown: true }, { status: 2 }]);
 });

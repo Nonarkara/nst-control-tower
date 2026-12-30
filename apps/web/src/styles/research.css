@@ -15,12 +15,14 @@
 .research-head {
   display: flex;
   align-items: center;
-  gap: var(--s-4);
+  gap: 0 var(--s-4);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   padding: 0 var(--s-4);
   min-height: 48px;
   border-bottom: 1px solid var(--line);
 }
-.research-head__back { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: none; }
+.research-head__back { display: block; align-content: center; max-width: 100%; min-height: 44px; color: var(--accent); text-decoration: none; }
 .research-head__place { color: var(--ink-2); font-size: var(--text-sm); }
 .research-head__back:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
@@ -94,19 +96,83 @@
 .research-affiliations { margin-bottom:var(--s-3); font-size:var(--text-sm); }
 .research-affiliations summary { min-height:44px; align-content:center; cursor:pointer; }
 
-.building-findings { margin-block: var(--s-4); font-size: var(--text-sm); }
-.building-findings summary { cursor: pointer; min-height: 44px; align-content: center; font-weight: var(--weight-semibold); }
-.building-findings figure { margin: var(--s-3) 0 var(--s-5); }
-.building-findings figcaption { font-weight: var(--weight-bold); }
-.building-findings p { color: var(--ink-2); }
-.building-findings a { color: var(--accent); }
-.building-finding {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--s-1) var(--s-2);
-  margin-block: var(--s-3);
-  font-variant-numeric: tabular-nums;
+.research-model-link, .building-findings a, .building-findings summary,
+.building-findings button {
+  display: block;
+  min-height: 44px;
+  align-content: center;
+  font-size: var(--text-sm);
+  color: var(--accent);
 }
-.building-finding__track { flex-basis: 100%; height: 6px; background: var(--line); }
+.building-findings summary { display: list-item; cursor: pointer; }
+.research-model-link:focus-visible, .building-findings :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.building-findings {
+  max-width: 72rem;
+  margin-inline: auto;
+  padding: var(--s-4);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.building-findings h1 { font-size: clamp(1.12rem, 2vw, 1.6rem); line-height: 1.32; margin: 0 0 4px; }
+.building-findings time, .building-findings p { color: var(--ink-2); }
+.building-findings p { margin: var(--s-2) 0 0; }
+.building-findings p > span:only-child { display: block; }
+.building-findings table {
+  width: 100%;
+  border-spacing: 0;
+  margin-bottom: var(--s-2);
+  text-align: left;
+}
+.building-findings caption {
+  text-align: left;
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+}
+.building-finding { position: relative; }
+.building-finding th, .building-finding td {
+  padding: var(--s-1) 0 var(--s-2);
+  font-weight: var(--weight-regular);
+  vertical-align: top;
+}
+.building-finding th { padding-right: var(--s-1); }
+.building-finding td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+.building-finding strong { color: var(--data); }
+.building-finding__track {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: var(--line);
+}
 .building-finding__track span { display: block; height: 100%; background: var(--data); }
+
+.building-findings:focus { outline: none; }
+.building-findings .model-intro { border-bottom: 1px solid var(--line); padding-bottom: var(--s-3); }
+.building-findings summary { border-top: 1px solid var(--line); }
+.building-findings .model-inputs { min-width: 0; }
+.building-findings .model-inputs table { margin-block: 0 var(--s-4); }
+.building-findings caption { margin-bottom: 4px; }
+.building-findings th span { color: var(--ink-2); }
+.building-finding__track > span { background: var(--accent); }
+.building-findings [lang="th"] { word-break: normal; }
+@media (min-width: 780px) {
+  .building-findings {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,1.05fr);
+    gap: 0 clamp(24px,4vw,60px);
+    padding: clamp(24px,3vw,44px);
+    font-size: 1rem;
+  }
+  .model-intro { grid-column: 1; grid-row: 1; }
+  .model-inputs { grid-column: 1; grid-row: 2; }
+  .model-roofs { grid-column: 2; grid-row: 1 / 3; align-self: start; }
+  .building-findings details { grid-column: 1 / -1; }
+  .building-finding th, .building-finding td { padding-block: 8px 12px; }
+  .building-findings details p { max-width: 90ch; }
+}

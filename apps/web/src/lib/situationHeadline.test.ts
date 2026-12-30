@@ -189,3 +189,13 @@ it("a fresh retrieval never relabels an hour-old measurement or missing motion a
   expect(h.freshness).toContain("Feed retrieved just now");
   expect(h.headline).toContain("no rise/fall signal reported");
 });
+
+it("uses the local 30 cm check and distinguishes touching the bank from overflowing", () => {
+  const read = (diffFromBank: number) => buildSituationHeadline({
+    gauges: [gauge({ diffFromBank, fullnessPct: null })], tier: "live", ageMinutes: 0,
+  });
+  expect(read(-0.30).level).toBe("watch");
+  expect(read(-0.31).level).toBe("unknown");
+  expect(read(0).headline).toContain("at its bank");
+  expect(read(0.01).headline).toContain("over its bank");
+});

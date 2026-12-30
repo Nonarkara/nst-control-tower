@@ -214,7 +214,11 @@ app.get("/", (c) =>
   }),
 );
 
-app.get("/api/sources", (c) => c.json({ sources: SOURCE_CATALOG }));
+const catalogCounts = {
+  total: SOURCE_CATALOG.length,
+  liveIntegrations: SOURCE_CATALOG.filter(entry => entry.status === "live").length,
+};
+app.get("/api/sources", (c) => c.json({ sources: SOURCE_CATALOG, counts: catalogCounts }));
 
 app.get("/api/health", (c) =>
   c.json({
@@ -256,13 +260,28 @@ app.get("/api/health/flood-readiness", async (c) => {
     return [name, { available: false, error: probe.reason instanceof Error ? probe.reason.message : String(probe.reason) }];
   }));
   const available = probes.every(probe => probe.status === "fulfilled" && probe.value.available);
+  lastReadiness = { at: new Date().toISOString(), available, feeds: Object.fromEntries(probes.map((probe, i) => {
+    const name = ["water", "rain", "ews"][i];
+    if (probe.status === "rejected") return [name, { available: false, recentContact: false, usableRecent: null }];
+    const { available, recentContact, usableRecent, returned, excluded, lastObservedAt } = probe.value;
+    return [name, { available, recentContact, usableRecent, returned, excluded, lastObservedAt }];
+  })) };
   return c.json({ available, scope: "feed availability only; incomplete station coverage is not an all-clear or operational certification", observationMaxMinutes: 120, feeds, at: new Date().toISOString(), version: c.env.GIT_SHA ?? "local" }, available ? 200 : 503);
 });
 
+// Only the latest sample in this isolate. Absence means unmeasured.
+let lastReadiness: { at: string; available: boolean; feeds: Record<string, unknown> } | null = null;
+let lastBriefing: Pick<import("@nst/shared").FloodOperations, "generatedAt" | "coverage" | "timing"> | null = null;
 app.get("/api/health/detailed", (c) => {
+  c.header("Cache-Control", "no-store");
   const sys = getSystemStatus();
   return c.json({
     system: sys,
+    catalog: catalogCounts,
+    flood: {
+      scope: "Last samples in this isolate. Counts describe the sample time only.",
+      processAlive: true, lastReadiness, lastBriefing,
+    },
     adapters: getAllHealth(),
     mqtt: getMqttStatus(),
     at: new Date().toISOString(),
@@ -429,7 +448,13 @@ app.get("/api/water/ews", async (c) => {
 });
 app.get("/api/water/reservoirs-rid", async (c) => safeFeed(c, fetchRidReservoirs, "rid-reservoirs"));
 app.get("/api/water/national-waterways", async (c) => safeFeed(c, fetchNationalWaterways, "national-waterways"));
-app.get("/api/flood/operations", async (c) => safeFeed(c, fetchFloodOperations, "flood-operations"));
+app.get("/api/flood/operations", async (c) => safeFeed(c, async () => {
+  const result = await fetchFloodOperations();
+  const { generatedAt, coverage, timing } = result.features[0];
+  lastBriefing = { generatedAt, coverage, timing };
+  c.header("Server-Timing", `observations;dur=${timing?.observationsMs}, optional;dur=${timing?.optionalWaitMs}`);
+  return result;
+}, "flood-operations"));
 // The mayor's desk: one screen, most important first, with the day's news
 // translated into plain Thai. It needs the model key for the translation —
 // without it the desk still answers, and says which headlines it could not

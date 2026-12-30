@@ -268,6 +268,17 @@ function trueAge<T>(feed: NormalizedFeed<T>): NormalizedFeed<T> {
   return ageOperationalFeed(feed);
 }
 
+// A live retrieval can contain near-expiry observations. Recheck each child
+// on cache hits without rewriting the stored observation or retrieval clocks.
+function currentChild<T extends { observedAt: string }>(feed: NormalizedFeed<T>, usable: (row: T) => boolean) {
+  const now = Date.now();
+  const aged = ageOperationalFeed(feed, now);
+  if (!aged.features.length || aged.features.some(row => isCurrentObservation(row.observedAt, now) && usable(row))) return aged;
+  return { features: [], meta: { ...aged.meta, fallbackTier: "unavailable" as const,
+    excludedStationCount: (aged.meta.excludedStationCount ?? 0) + aged.features.length,
+    note: "No recent usable station observations. Check source timestamps." } };
+}
+
 /**
  * River gauges — the dashboard's primary flood evidence.
  *
@@ -288,7 +299,7 @@ export async function fetchWaterGauges(): Promise<NormalizedFeed<WaterGauge>> {
     // snapshot for a whole day and never notice the relay coming back. Ten
     // minutes is how often this feed would have refreshed anyway.
     const feed = await cached("thaiwater-gauges", TTL_GAUGES, computeWaterGauges, STALE_SERVE_S, true);
-    const aged = trueAge(feed);
+    const aged = currentChild(feed, hasRiverReading);
     return { ...aged, features: aged.features.map(g => g.trendComparedAt || g.trend === "unknown"
       ? g : { ...g, trend: "unknown", levelPrev: null }) };
   } catch {
@@ -381,7 +392,7 @@ const computeRainfall = async (mode: WaterSourceMode = "display"): Promise<Norma
 export async function fetchRainfall(): Promise<NormalizedFeed<RainfallStation>> {
   try {
     const feed = await cached("thaiwater-rain", TTL_RAIN, computeRainfall, STALE_SERVE_S, true);
-    return trueAge(feed);
+    return currentChild(feed, hasRainReading);
   } catch {
     return relayDown<RainfallStation>("Rain gauges", "thaiwater-rain");
   }

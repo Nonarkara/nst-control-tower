@@ -117,14 +117,15 @@ export function mapRelayWater(rows: RelayWater[]): { gauges: WaterGauge[]; silen
   let silent = 0;
   const gauges: WaterGauge[] = [];
   for (const r of rows) {
-    if (r.lat == null || r.lng == null) continue;
+    if (r?.lat == null || r.lng == null || !Number.isFinite(r.lat) || !Number.isFinite(r.lng)
+      || Math.abs(r.lat) > 90 || Math.abs(r.lng) > 180 || !r.lat || !r.lng) continue;
     const observedAt = bangkokIso(r.obs_time);
     if (isSilent(r.age_min, observedAt) || !observedAt) {
       silent++;
       continue;
     }
-    const bank = r.meta?.min_bank === 0 ? null : r.meta?.min_bank ?? null;
-    const level = r.wl_msl ?? null;
+    const bank = r.meta?.min_bank && Number.isFinite(r.meta.min_bank) ? r.meta.min_bank : null;
+    const level = Number.isFinite(r.wl_msl) ? r.wl_msl ?? null : null;
     const rate = r.indicator?.rise_m_h;
     gauges.push({
       id: String(r.key),
@@ -159,7 +160,8 @@ export function mapRelayRain(rows: RelayRain[]): { stations: RainfallStation[]; 
   let silent = 0;
   const stations: RainfallStation[] = [];
   for (const r of rows) {
-    if (r.lat == null || r.lng == null) continue;
+    if (r?.lat == null || r.lng == null || !Number.isFinite(r.lat) || !Number.isFinite(r.lng)
+      || Math.abs(r.lat) > 90 || Math.abs(r.lng) > 180 || !r.lat || !r.lng) continue;
     const observedAt = bangkokIso(r.obs_time);
     if (isSilent(r.age_min, observedAt) || !observedAt) {
       silent++;
@@ -248,8 +250,11 @@ function usableFeeds(body: RelayResponse) {
 }
 
 async function refreshRelay(cache: ReturnType<typeof floodSnapshotCache>, key: Request, timeoutMs = RELAY_TIMEOUT_MS): Promise<RelayResponse> {
-  const body = await fetchJsonOrThrow<RelayResponse>(RELAY_URL, undefined, timeoutMs);
-  if (!validShape(body) || (!body.water.length && !body.rain.length)) throw new Error("FloodDash relay returned no station snapshot");
+  const raw = await fetchJsonOrThrow<RelayResponse>(RELAY_URL, undefined, timeoutMs);
+  // One malformed collection must not discard the other. Only complete,
+  // usable pairs qualify for the shared snapshot write below.
+  const body = { ...raw, water: Array.isArray(raw?.water) ? raw.water : [], rain: Array.isArray(raw?.rain) ? raw.rain : [] };
+  if (!body.water.length && !body.rain.length) throw new Error("FloodDash relay returned no station snapshot");
   const snapshot: RelayResponse = {...body, relayFetchedAt: new Date().toISOString(), relayFromCache: false};
   // The combined cache is transactional: a partial/invalid source reply may
   // serve its usable subset now, but cannot erase the other last-good feed.
@@ -295,9 +300,10 @@ export async function fetchRelay({ timeoutMs = RELAY_TIMEOUT_MS, waitForRefresh 
         // have expired. Await the source in that case instead of immediately
         // caching an empty/unknown operational summary for another minute.
         // Keep continuity when even one of the two feeds still has evidence.
-        if (validShape(snapshot) && Number.isFinite(age) && age >= -5 * 60_000 && age <= RELAY_EDGE_TTL_S * 1000
-          && Object.values(usableFeeds(snapshot)).some(Boolean)) {
-          if (age <= RELAY_FRESH_MS) return snapshot;
+        const usable = validShape(snapshot) ? Object.values(usableFeeds(snapshot)) : [];
+        if (Number.isFinite(age) && age >= -5 * 60_000 && age <= RELAY_EDGE_TTL_S * 1000
+          && usable.some(Boolean)) {
+          if (age <= RELAY_FRESH_MS && usable.every(Boolean)) return snapshot;
           const retained = {...snapshot, relayFromCache: true};
           // A warm adapter is already refreshing in the background. Give it
           // the new payload directly so it cannot cache this old snapshot again.

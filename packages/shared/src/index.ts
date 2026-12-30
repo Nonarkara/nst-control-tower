@@ -7,6 +7,7 @@ export * from "./atlas";
 export * from "./platform";
 export { isNstNewsText, detectNewsLanguage } from "./news.js";
 export type { NewsLanguage } from "./news.js";
+export { FLOOD_BRIEFING_BUDGET, type BriefingCoverage } from "./floodOperations.js";
 export type { FloodOperations, FloodRelayContext, RainWindPoint } from "./floodOperations.js";
 export * from "./mayorDesk.js";
 

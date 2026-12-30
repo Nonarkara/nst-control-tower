@@ -1,6 +1,7 @@
+import { floodFeedSummary, gaugeEvidence } from "../lib/gaugeReading";
 import { describe, it, expect } from "vitest";
-import { selectForBriefing, observationAgeMinutes } from "./FloodWatchPage";
-import type { RainfallStation, WaterGauge } from "@nst/shared";
+import { brief, selectForBriefing, observationAgeMinutes } from "./FloodWatchPage";
+import { floodSourceCoverage, hasRiverReading, selectFloodGauge, type FloodOperations, type RainfallStation, type WaterGauge } from "@nst/shared";
 
 /**
  * The water is coming for real. The briefing must show every station the
@@ -18,7 +19,7 @@ function gauge(over: Partial<WaterGauge> & { id: string }): WaterGauge {
     name: "สถานีทดสอบ", lat: 8.4, lng: 99.9, levelMsl: 2, levelPrev: null,
     warningMsl: null, criticalMsl: null, diffFromBank: -0.2, situationLevel: 2,
     trend: "stable", riverName: null, amphoe: "เมือง", observedAt: minutesAgo(0),
-    isKeyStation: false, stationCode: "T01", bankMsl: null, fullnessPct: null,
+    isKeyStation: false, stationCode: "T01", bankMsl: 2.2, fullnessPct: null,
     dischargeCms: null, qmaxCms: null, ...over,
   } as WaterGauge;
 }
@@ -88,4 +89,37 @@ it("does not rank an unverified zero bank above a measured warning", () => {
   const result = selectForBriefing([bad, real], [], NOW);
   expect(result.near.map(g => g.id)).toEqual(["measured"]);
   expect(result.gauges[1]).toMatchObject({diffFromBank:null, levelMsl:25.67});
+});
+
+describe("the map, drawer, briefing and copied evidence share one decision", () => {
+  const atBank = gauge({ id: "at", diffFromBank: 0, bankMsl: 2, observedAt: minutesAgo(120) });
+  const old = gauge({ id: "older", diffFromBank: 0.9, observedAt: minutesAgo(125) });
+  const rows = [old, atBank, gauge({ id: "missing", diffFromBank: 3, bankMsl: null })];
+
+  it("rechecks the exact boundary, including a changed tier at the same observation time", () => {
+    expect(selectFloodGauge(rows, "live", NOW)).toMatchObject({ gauge: { id: "at" }, state: "current" });
+    expect(selectFloodGauge(rows, "cache", NOW)).toMatchObject({ gauge: { id: "at" }, state: "retained" });
+    expect(selectFloodGauge([atBank], "cache", NOW + 1)).toMatchObject({ gauge: null, state: "historical" });
+    expect(selectFloodGauge([atBank], "live", NOW)).toMatchObject({ gauge: { id: "at" }, state: "current" });
+    for (const tier of ["unavailable", "scenario", "reference", "loading"] as const)
+      expect(selectFloodGauge(rows, tier, NOW).gauge).toBeNull();
+  });
+
+  it("separates a measured zero level, missing reference and unknown observation", () => {
+    const missing = gauge({ id: "datum", bankMsl: null, diffFromBank: 0, levelMsl: 0, situationLevel: null });
+    expect(selectFloodGauge([missing], "live", NOW).gauge).toMatchObject({ diffFromBank: null, levelMsl: 0 });
+    expect(selectFloodGauge([{ ...missing, levelMsl: null }], "live", NOW)).toMatchObject({ gauge: null, state: "unavailable" });
+  });
+
+  it.each(["th", "en"] as const)("keeps the selected margin and ICT clock in %s", lang => {
+    const river = floodSourceCoverage(rows, hasRiverReading, "cache");
+    const sources = { river, rain: { ...river, tier: "live" as const }, official: { ...river, tier: "unavailable" as const } };
+    expect(floodFeedSummary(sources, NOW, lang)).toMatchObject({ recent: 2, retained: 1, total: 3 });
+    const evidence = gaugeEvidence(atBank, "retained", "ThaiWater", lang);
+    expect(evidence.title).toContain(lang === "th" ? "ถึงตลิ่ง" : "At bank");
+    expect(evidence.clock).toContain("18:00 ICT");
+    const data = { gauges: rows, rain: [], generatedAt: minutesAgo(0), waterMeta: { source: "ThaiWater" }, context: {}, gaps: [], weather: [] } as unknown as FloodOperations;
+    const text = brief(data, NOW, sources, undefined, lang === "en");
+    expect(text).toContain([evidence.title, evidence.clock, evidence.action].join("\n"));
+  });
 });

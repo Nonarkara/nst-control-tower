@@ -3,6 +3,8 @@ import { useEffect, useRef } from "react";
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary:first-of-type, [tabindex]:not([tabindex="-1"])';
 
+const traps: HTMLElement[] = [];
+
 /**
  * Traps keyboard focus within the referenced container while `active` is true.
  * On activation, moves focus to the first focusable child and records the
@@ -20,18 +22,23 @@ export function useFocusTrap(active: boolean) {
     const trigger = document.activeElement as HTMLElement | null;
 
     const el = ref.current;
+    traps.push(el);
     const focusable = () =>
       Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (n) => !n.closest("[inert]") && n.getClientRects().length > 0 && getComputedStyle(n).visibility === "visible",
+        (n) => n.tabIndex >= 0 && !n.matches(":disabled") && !n.closest("[inert]") && n.getClientRects().length > 0 && getComputedStyle(n).visibility === "visible",
       );
 
     // Move initial focus to the first focusable element
-    focusable()[0]?.focus();
+    (focusable()[0] ?? el).focus();
 
     const trap = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || e.defaultPrevented || traps[traps.length - 1] !== el) return;
       const nodes = focusable();
-      if (!nodes.length) return;
+      if (!nodes.length || !el.contains(document.activeElement) || document.activeElement === el) {
+        e.preventDefault();
+        ((e.shiftKey ? nodes[nodes.length - 1] : nodes[0]) ?? el).focus();
+        return;
+      }
 
       if (e.shiftKey && document.activeElement === nodes[0]) {
         e.preventDefault();
@@ -46,7 +53,10 @@ export function useFocusTrap(active: boolean) {
     return () => {
       window.removeEventListener("keydown", trap);
       // Restore focus to the trigger element when modal closes
-      trigger?.focus?.();
+      const index = traps.lastIndexOf(el);
+      if (index !== -1) traps.splice(index, 1);
+      const parent = traps[traps.length - 1];
+      if (trigger?.isConnected && (!parent || parent.contains(trigger))) trigger.focus();
     };
   }, [active]);
 

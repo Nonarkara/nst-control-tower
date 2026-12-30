@@ -406,7 +406,7 @@ input:focus-visible,
 }
 /* Pair the nav's tappable row with the device inset everywhere it has to clear. */
 .shell.mobile { --mobile-nav-height: calc(49px + env(safe-area-inset-bottom, 0px)); }
-.map-area--with-reading { display:flex; flex-direction:column; padding-bottom:var(--mobile-nav-height); }
+.map-area--with-reading { display:flex; flex-direction:column; min-height:0; }
 .map-area--with-reading .map-host { position:relative; inset:auto; flex:1; min-height:0; }
 .map-situation {
   flex: none;
@@ -421,7 +421,7 @@ input:focus-visible,
 .map-situation p { margin: 0; max-width: 75ch; overflow-wrap: anywhere; }
 .map-situation__headline { grid-column: 1 / -1; font-size: var(--text-sm); font-weight: var(--weight-bold); line-height: 1.35; }
 .map-situation .pc-glyph { color: var(--status, var(--ink)); }
-.map-situation__age { grid-column: 1; font-size: 13px; color: var(--ink-2); line-height: 1.35; }
+.map-situation__age { grid-column: 1; font-size: max(13px, var(--text-xs)); color: var(--ink-2); line-height: 1.35; }
 .map-situation .btn { grid-column: 2; min-height: 44px; min-width: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 @media (min-width: 601px) {
   .map-situation { grid-template-columns: minmax(0, max-content) fit-content(35%); justify-content: start; }
@@ -2263,11 +2263,13 @@ input:focus-visible,
      strip, news/markets tickers, and bottom bar are relocated (weather + clocks
      → Brief page; news → Layers page) so the map tab is never crowded. */
   .shell.mobile {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    height: var(--visible-height, 100dvh);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas:
       "topbar"
-      "map";
+      "map"
+      "tabs";
   }
   .shell.mobile .news-ticker,
   .shell.mobile .markets-ticker,
@@ -2284,9 +2286,9 @@ input:focus-visible,
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    height: 52px;
-    gap: var(--s-2);
-    padding: 0 var(--s-3);
+    height: auto;
+    gap: var(--s-1);
+    padding: 0 var(--s-2);
     overflow: visible;
     z-index: 60;
   }
@@ -2398,44 +2400,28 @@ input:focus-visible,
   .shell.mobile .building-search { width: 92vw; left: 4vw; transform: none; top: 8px; }
   .shell.mobile .building-card { width: 86vw; right: 7vw; top: 56px; }
 
-  /* Brief + Layers are slide-up sheets below the 52px header, above the tab bar,
-     each scrolling vertically on its own. */
+  /* Sheets and map use the same track between the actual header and tabs.
+     Inactive panels stay mounted without creating scrollable overflow. */
   .shell.mobile .left-bar,
   .shell.mobile .right-bar {
-    position: fixed;
+    position: relative;
+    grid-area: map;
     z-index: 90;
-    top: 52px;
-    bottom: var(--mobile-nav-height);
-    left: 0;
-    right: 0;
-    width: 100%;
+    min-height: 0;
+    min-width: 0;
     background: var(--panel);
     border: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    -webkit-overflow-scrolling: touch;
-    transform: translateY(110%);
-    transition: transform var(--t-state) var(--ease-hover);
+    overscroll-behavior: contain;
+    scroll-padding: 6px;
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    visibility: hidden;
   }
-  /* The sheet ends on a hard edge above the tab bar, and the last visible
-     line was cut in half. This overlay dissolves that line into the panel.
-     It is sticky with no negative margin, so it takes its own 18px at the
-     end of the content and lifts away with it — nothing is permanently
-     hidden, and the panel's own background stays opaque (a mask here would
-     let the map show through the sheet). */
-  .shell.mobile .left-bar::after,
-  .shell.mobile .right-bar::after {
-    content: "";
-    position: sticky;
-    bottom: 0;
-    display: block;
-    flex: none;
-    height: 18px;
-    background: linear-gradient(to bottom, transparent, var(--panel));
-    pointer-events: none;
-  }
-  .shell.mobile.mobile-panel-brief  .left-bar  { transform: translateY(0); }
-  .shell.mobile.mobile-panel-layers .right-bar { transform: translateY(0); }
+  .shell.mobile .left-bar > *,
+  .shell.mobile .right-bar > * { flex-shrink: 0; }
+  .shell.mobile.mobile-panel-brief  .left-bar  { visibility: visible; }
+  .shell.mobile.mobile-panel-layers .right-bar { visibility: visible; }
   .shell.mobile .left-bar::before,
   .shell.mobile .right-bar::before { width: 100%; height: 3px; top: 0; left: 0; bottom: auto; right: auto; }
 
@@ -2497,9 +2483,6 @@ input:focus-visible,
   .shell.mobile .left-bar::before,
   .shell.mobile .right-bar::before { display: none; }
 
-  /* The rail now ends on the tab bar's edge, so the sticky fade measures
-     from the content box, which already ends there — no extra offset, and
-     adding one would lift the fade into the middle of the content. */
 
   /* The landmark search was sized for a phone (92vw) — at tablet width that
      is a 942px box for one input. It keeps the desktop's width and centre. */
@@ -2535,6 +2518,12 @@ input:focus-visible,
 }
 
 /* MobileNav — fixed bottom segmented control. Renders only when isMobile. */
+.shell.mobile:not(.city-demo) .mobile-nav {
+  grid-area: tabs;
+  position: relative;
+  height: auto;
+  min-height: var(--mobile-nav-height);
+}
 .mobile-nav {
   position: fixed;
   bottom: 0;
@@ -2544,7 +2533,8 @@ input:focus-visible,
   box-sizing: border-box;
   height: var(--mobile-nav-height);
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
   background: var(--panel);
   border-top: 1px solid var(--line);
   /* safe area inset for notched phones */
@@ -2577,6 +2567,7 @@ input:focus-visible,
   background: var(--ink);
 }
 .mobile-nav-label {
+  overflow-wrap: anywhere;
   font-size: var(--text-xs);
   font-weight: var(--weight-bold);
 }

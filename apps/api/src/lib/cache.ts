@@ -103,6 +103,11 @@ export function hasCacheEntry<T = unknown>(key: string, canRetain?: (value: T) =
   return entry !== undefined;
 }
 
+/** Inspect retained evidence without renewing its TTL. */
+export function peekCache<T>(key: string): T | undefined {
+  return store.get(key)?.data as T | undefined;
+}
+
 export function setCache<T>(key: string, data: T, ttlSeconds: number): void {
   // A write to an existing key counts as a "use" — drop the old slot first
   // so the re-insert below lands at the MRU end instead of staying put.
@@ -111,35 +116,53 @@ export function setCache<T>(key: string, data: T, ttlSeconds: number): void {
   store.set(key, { data, expiresAt: Date.now() + ttlSeconds * 1000 });
 }
 
-/**
- * Guarantees `promise` settles within COMPUTE_TIMEOUT_MS regardless of what
- * compute() does internally — a hung upstream fetch must never leave a
- * caller (or a `pending` dedup entry) waiting forever.
- */
-function raceAgainstHang<T>(promise: Promise<T>, key: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
+// Worker timers belong to a request. If the initiating context disappears,
+// a waiter must be able to expire the SAME race from its own context.
+// Rejecting that race fences late writes and runs the producer cleanup once.
+export class CacheDeadlineError extends Error {
+  constructor() { super("Cache compute timeout"); }
+}
+interface Deadline { duration: number; until: number; expire: () => void }
+const deadlines = new Map<string, Deadline>();
+
+function raceAgainstHang<T>(promise: Promise<T>, key: string, ms = COMPUTE_TIMEOUT_MS): Promise<T> {
+  let expire!: () => void;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      pending.delete(key);
-      reject(new Error(`Cache compute timeout for ${key}`));
-    }, COMPUTE_TIMEOUT_MS);
+    expire = () => reject(new CacheDeadlineError());
   });
-  const clearTimer = () => {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-    }
-  };
-  return Promise.race([
-    promise.then((v) => { clearTimer(); return v; }).catch((e) => { clearTimer(); throw e; }),
-    timeout,
-  ]);
+  deadlines.set(key, { duration: ms, until: Date.now() + ms, expire });
+  const timer = setTimeout(expire, ms);
+  return Promise.race([promise, timeout]).finally(() => {
+    clearTimeout(timer);
+    deadlines.delete(key);
+  });
+}
+
+async function join<T>(key: string, work: Promise<unknown>): Promise<T> {
+  const deadline = deadlines.get(key);
+  if (!deadline) return work as Promise<T>;
+  const ms = Math.min(deadline.duration, Math.max(0, deadline.until - Date.now()));
+  const timer = setTimeout(deadline.expire, ms);
+  try { return await work as T; }
+  finally { clearTimeout(timer); }
+}
+
+/** Share only the in-flight work. The evidence owner controls persistence. */
+export function singleFlight<T>(key: string, ms: number, compute: () => Promise<T>): Promise<T> {
+  const inflight = pending.get(key);
+  if (inflight) return join<T>(key, inflight);
+  const work = raceAgainstHang(Promise.resolve().then(compute), key, ms)
+    .finally(() => { pending.delete(key); });
+  pending.set(key, work);
+  return work;
 }
 
 export async function cached<T>(
   key: string,
   ttlSeconds: number,
   compute: () => Promise<T>,
+  timeoutMs = COMPUTE_TIMEOUT_MS,
+  onDeadline?: () => T,
 ): Promise<T> {
   const entry = store.get(key);
   if (entry && Date.now() <= entry.expiresAt) {
@@ -149,9 +172,15 @@ export async function cached<T>(
   if (entry) store.delete(key);
 
   const inflight = pending.get(key);
-  if (inflight) return inflight as Promise<T>;
+  if (inflight) return join<T>(key, inflight);
 
-  const promise = raceAgainstHang(Promise.resolve().then(compute), key)
+  const promise = raceAgainstHang(Promise.resolve().then(compute), key, timeoutMs)
+    .catch(error => {
+      // Resolve a known deadline once for the whole group, so all waiters
+      // share the same failure TTL and the same diagnostic reference.
+      if (error instanceof CacheDeadlineError && onDeadline) return onDeadline();
+      throw error;
+    })
     .then((result) => {
       setCache(key, result, effectiveTtl(result, ttlSeconds));
       pending.delete(key);
@@ -243,10 +272,10 @@ export async function cachedWithStale<T>(
   // Deduplicate: if a refresh is already in-flight, share it
   const inflight = pending.get(key);
   if (inflight) {
-    return inflight.catch(() => {
+    return join<T>(key, inflight).catch(error => {
       // If the shared promise failed, return stale if available
       if (entry) return retained(entry.data as T);
-      throw new Error(`No data available for ${key}`);
+      throw error; // Preserve the shared producer failure and correlation identity.
     }).then(value => retained(value as T));
   }
 

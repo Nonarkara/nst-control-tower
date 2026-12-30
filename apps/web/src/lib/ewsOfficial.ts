@@ -100,7 +100,7 @@ export function ewsStatusLine(
   if (state.maxTier >= 1) {
     return `DWR ประกาศเตือน ${state.alerting.length} สถานี — ระดับ${EWS_TIER_TH[state.maxTier]}`;
   }
-  return `ไม่มีประกาศเตือนจาก DWR ขณะนี้ (ตรวจ ${state.checked} สถานีที่มีรายงานปัจจุบัน)`;
+  return `ไม่พบสถานะเตือน DWR ใน ${state.checked} สถานีที่มีรายงานปัจจุบัน`;
 }
 
 export function ewsStatusLineEn(state: EwsAlertState, options: { fromSnapshot?: boolean } = {}): string {

@@ -16,8 +16,8 @@ import type {
   RiverDischargeBand,
 } from "@nst/shared";
 import { SOUTHERN_PROVINCE_CODES, isSouthernRegion, isSouthernProvinceCode } from "@nst/shared";
-import { cacheAgeMinutes, cachedWithStale as cached } from "../lib/cache.js";
-import { fetchJsonOrNull, fetchJsonOrThrow } from "./common.js";
+import { cacheAgeMinutes, cachedWithStale as cached, cached as strictCache, hasCacheEntry, finishBackgroundWork } from "../lib/cache.js";
+import { fetchJsonOrNull, fetchJsonOrThrow, UpstreamError } from "./common.js";
 import { bangkokIso } from "./floodDashRelay.js";
 import { NST_CANAL_GLOFAS_THRESHOLDS } from "./flood.js";
 
@@ -698,43 +698,57 @@ export async function fetchSouthernFloodRisk(): Promise<NormalizedFeed<SouthernF
     Date.now() - Date.parse(feed.meta.fetchedAt) <= 15 * 60_000);
 }
 
+function validReach(value: GlofasDaily | null, index: number): boolean {
+  if (value === null) return true; // explicit placeholder preserves basin position
+  if (!value || typeof value !== "object") return false;
+  if ("location_id" in value && value.location_id !== index) return false;
+  const times = value.daily?.time;
+  const values = value.daily?.river_discharge;
+  return Array.isArray(times) && Array.isArray(values) && times.length === values.length
+    && times.length <= 14 && times.every((day, i) => typeof day === "string"
+      && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))
+      && new Date(day).toISOString().slice(0, 10) === day && (!i || day > times[i-1]))
+    && values.every(q => q === null || (Number.isFinite(q) && q >= 0));
+}
+
 export async function fetchSouthernRiverCascade(): Promise<NormalizedFeed<SouthernRiverCascadeFeed>> {
-  return cached("flooddash-south-rivers", TTL_RIVERS, async () => {
+  const source = "flooddash-south-rivers";
+  type Feed = NormalizedFeed<SouthernRiverCascadeFeed>;
+  const eligible = (feed: Feed) => {
+    const age = Date.now() - Date.parse(feed?.meta?.fetchedAt);
+    return age >= 0 && age <= 30 * 60_000;
+  };
+  // Only expected upstream failures receive the short unavailable TTL.
+  hasCacheEntry(source, eligible);
+  const work = strictCache<Feed>(source, TTL_RIVERS, async () => {
     const fetchedAt = new Date().toISOString();
+    const unavailable = (reason: string): Feed => ({
+      features: [], meta: { source, fetchedAt, ageMinutes: 0, fallbackTier: "unavailable",
+        note: "GloFAS southern cascade unavailable (" + reason + ")" },
+    });
+    const lats = SOUTHERN_REACHES.map(r => r.lat).join(",");
+    const lngs = SOUTHERN_REACHES.map(r => r.lng).join(",");
+    const url = GLOFAS + "?latitude=" + lats + "&longitude=" + lngs + "&daily=river_discharge&forecast_days=14";
+    let results: (GlofasDaily | null)[];
     try {
-      const lats = SOUTHERN_REACHES.map((r) => r.lat).join(",");
-      const lngs = SOUTHERN_REACHES.map((r) => r.lng).join(",");
-      const url = `${GLOFAS}?latitude=${lats}&longitude=${lngs}&daily=river_discharge&forecast_days=14`;
-      const json = await fetchJsonOrThrow<GlofasDaily | GlofasDaily[]>(url);
-      const results = Array.isArray(json) ? json : [json];
-      // Position identifies each basin. An incomplete batch could shift a
-      // reading to a different river, so reject it before pairing the rows.
-      if (results.length !== SOUTHERN_REACHES.length) throw Error("Incomplete GloFAS response");
-      const feed = buildSouthernCascade(results);
-      const count = feed.reaches.filter(r => r.discharge != null).length;
-      if (!count) throw Error("No GloFAS readings");
-      return {
-        features: [feed],
-        meta: {
-          source: "flooddash-south-rivers",
-          fetchedAt,
-          ageMinutes: cacheAgeMinutes(fetchedAt),
-          fallbackTier: "live",
-          note: `${count}/${feed.reaches.length} southern GloFAS reaches`,
-        },
-      };
-    } catch {
-      return {
-        features: [],
-        meta: {
-          source: "flooddash-south-rivers",
-          fetchedAt,
-          ageMinutes: 0,
-          fallbackTier: "unavailable",
-          note: "GloFAS southern cascade unreachable (Open-Meteo flood API)",
-        },
-      };
+      results = await fetchJsonOrThrow(url, undefined, 20_000);
+    } catch (error) {
+      if (!(error instanceof UpstreamError)) throw error;
+      return unavailable(error.category);
     }
-  }, 1800, false, (feed: NormalizedFeed<SouthernRiverCascadeFeed>) =>
-    Date.now() - Date.parse(feed.meta.fetchedAt) <= 30 * 60_000);
+    if (!Array.isArray(results) || results.length !== SOUTHERN_REACHES.length
+      || !results.every(validReach)) return unavailable("malformed batch");
+    const feed = buildSouthernCascade(results);
+    const count = feed.reaches.filter(r => r.discharge != null).length;
+    if (!count) return unavailable("no readings");
+    return { features: [feed], meta: { source, fetchedAt, ageMinutes: cacheAgeMinutes(fetchedAt),
+      fallbackTier: "live", note: count + "/" + feed.reaches.length + " southern GloFAS reaches" } };
+  }, 21_000, () => ({
+    features: [], meta: { source, fetchedAt: new Date().toISOString(), ageMinutes: 0,
+      fallbackTier: "unavailable", note: "GloFAS southern cascade unavailable (cache deadline)" },
+  }));
+  void finishBackgroundWork(work.catch(() => undefined), false);
+  const result = await work;
+  if (eligible(result)) return result;
+  return { features: [], meta: { ...result.meta, fallbackTier: "unavailable", note: "GloFAS snapshot expired" } };
 }

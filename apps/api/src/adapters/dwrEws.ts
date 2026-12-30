@@ -15,8 +15,8 @@
  */
 
 import { hasDwrClassification, isCurrentObservation, type NormalizedFeed, type EwsStation } from "@nst/shared";
-import { cacheAgeMinutes, finishBackgroundWork, hasCacheEntry, cachedWithStale as cached } from "../lib/cache.js";
-import { DWR_RETENTION_SECONDS, readDwrSnapshot, writeDwrSnapshot } from "../lib/dwrSnapshot.js";
+import { cacheAgeMinutes, finishBackgroundWork, peekCache, setCache, singleFlight } from "../lib/cache.js";
+import { DWR_RETENTION_SECONDS, reconcileDwr, latestDwrObservation, type DwrFeed, readDwrSnapshot, writeDwrSnapshot } from "../lib/dwrSnapshot.js";
 import { floodSnapshotCache } from "../lib/floodSnapshotCache.js";
 import { ageOperationalFeed } from "../lib/operationalFeed.js";
 import { fetchJsonOrThrow } from "./common.js";
@@ -131,11 +131,17 @@ function status(raw: number | string | null | undefined): EwsStation["status"] |
 const STALE_SERVE_S = DWR_RETENTION_SECONDS;
 
 /** Longer retention is historical evidence only; current comparisons stay at two hours. */
-function ageEwsFeed(feed: NormalizedFeed<EwsStation>): NormalizedFeed<EwsStation> {
+function ageEwsFeed(feed: DwrFeed): DwrFeed {
   const now = Date.now();
   const aged = ageOperationalFeed(feed, now, STALE_SERVE_S * 1000);
-  return { ...aged, features: aged.features.map(station => ({ ...station,
-    stale: station.stale || !isCurrentObservation(station.observedAt, now),
+  const rows = aged.features.filter(row => !row.retainedFetchedAt
+    || (Date.parse(row.retainedFetchedAt) <= now && now - Date.parse(row.retainedFetchedAt) <= STALE_SERVE_S * 1000));
+  const mixed = rows.some(row => row.retainedFetchedAt);
+  return { ...aged, meta: mixed ? { ...aged.meta, fallbackTier: "cache",
+    note: "Includes retained station classifications. Verify each observation time." } : aged.meta,
+    features: rows.map(station => ({ ...station,
+    ...(Date.parse(station.observedAt) > Date.parse(feed.meta.fetchedAt) ? { statusKnown: false } : {}),
+    stale: station.stale || Date.parse(station.observedAt) > Date.parse(feed.meta.fetchedAt) || !isCurrentObservation(station.observedAt, now),
   })) };
 }
 
@@ -196,7 +202,8 @@ async function readEwsSnapshot(
       if (!hit) return { kind: "miss" };
       const feed = (await dwrCacheDeadline(hit.json(), SNAPSHOT_READ_MS)) as NormalizedFeed<EwsStation>;
       const age = Date.now() - Date.parse(feed.meta?.fetchedAt ?? "");
-      if (Array.isArray(feed.features) && feed.features.length && feed.meta?.source === "dwr-ews" && Number.isFinite(age) && age >= -5*60_000 && age <= STALE_SERVE_S*1000) {
+      if (Array.isArray(feed.features) && feed.features.length && feed.features.every(row => typeof row?.id === "string" && row.id)
+        && feed.meta.fallbackTier === "live" && feed.meta?.source === "dwr-ews" && Number.isFinite(age) && age >= 0 && age <= STALE_SERVE_S*1000) {
         // Older snapshots cannot distinguish a real status 0 from a coerced value.
         const features = feed.features.map(row => row.status === 0 && row.statusKnown == null
           ? { ...row, statusKnown: false } : row);
@@ -207,7 +214,7 @@ async function readEwsSnapshot(
       lastError = (err as Error).message;
     }
   }
-  console.warn("DWR snapshot read failed", lastError);
+  console.warn("DWR snapshot read failed");
   return { kind: "failed", reason: lastError };
 }
 
@@ -220,18 +227,19 @@ function asSnapshot(feed: NormalizedFeed<EwsStation>): NormalizedFeed<EwsStation
 async function loadEwsSnapshot(cache: DwrCache | undefined, key: Request): Promise<NormalizedFeed<EwsStation>> {
   const feed = await fetchEwsInner();
   if (!feed.features.length || feed.meta.fallbackTier !== "live") throw new Error("DWR EWS returned no NST stations");
-  const hasCurrentWarningEvidence = feed.features.some(row => hasDwrClassification(row) && isCurrentObservation(row.observedAt));
-  if (hasCurrentWarningEvidence && (!lastGood || Date.parse(feed.meta.fetchedAt) >= Date.parse(lastGood.meta.fetchedAt))) {
-    lastGood = feed;
-  }
-  if (hasCurrentWarningEvidence) {
-    await finishBackgroundWork(dwrCacheDeadline(writeDwrSnapshot(feed), 4000).catch(error => {
-      console.warn("DWR durable write failed", error.message);
-    }));
-  }
-  if (cache && hasCurrentWarningEvidence) await finishBackgroundWork(dwrCacheDeadline(cache.put(key, Response.json(feed, {
+  const hasCurrentWarningEvidence = feed.features.some(row => hasDwrClassification(row)
+    && Date.parse(row.observedAt) <= Date.parse(feed.meta.fetchedAt) && isCurrentObservation(row.observedAt));
+  if (!hasCurrentWarningEvidence) return feed;
+  const selected = usable(lastGood) ? reconcileDwr(feed, lastGood) : feed;
+  if (selected === lastGood) return feed;
+  lastGood = selected;
+  setCache(EWS_CACHE_KEY, selected, TTL);
+  await finishBackgroundWork(dwrCacheDeadline(writeDwrSnapshot(selected), 4000).catch(() => {
+    console.warn("DWR durable write failed");
+  }));
+  if (cache) await finishBackgroundWork(dwrCacheDeadline(cache.put(key, Response.json(selected, {
     headers: {"cache-control": `public, max-age=${STALE_SERVE_S}`},
-  }))).catch(err => {console.warn("DWR snapshot write failed", (err as Error).message);}));
+  }))).catch(() => {console.warn("DWR snapshot write failed");}));
   return feed;
 }
 /** A cold Worker can use the last-good shared snapshot through a DWR522.
@@ -244,7 +252,7 @@ async function readDurableEvidence(): Promise<SnapshotRead> {
     feed.meta.note = "DWR last-good snapshot from durable storage. Verify station observation times.";
     return { kind: "hit", feed, age: Date.now() - Date.parse(feed.meta.fetchedAt) };
   } catch (error) {
-    console.warn("DWR durable read failed", (error as Error).message);
+    console.warn("DWR durable read failed");
     return { kind: "failed", reason: "Durable snapshot read failed" };
   }
 }
@@ -259,32 +267,75 @@ export async function verifiedEwsSnapshot(): Promise<NormalizedFeed<EwsStation>>
   } };
 }
 
-async function fetchEwsShared(): Promise<NormalizedFeed<EwsStation>> {
+function usable(feed: DwrFeed | undefined): feed is DwrFeed {
+  const age = Date.now() - Date.parse(feed?.meta?.fetchedAt ?? "");
+  return !!feed && age >= 0 && age <= STALE_SERVE_S * 1000 && feed.meta.source === "dwr-ews"
+    && ["live", "cache"].includes(feed.meta.fallbackTier) && Array.isArray(feed.features)
+    && feed.features.every(row => typeof row?.id === "string" && row.id.length > 0)
+    && (Number.isFinite(latestDwrObservation(feed)) || feed.features.some(row =>
+      // A legacy unknown status is not an all-clear. Its measured water
+      // level or rain can still be retained independently of classification.
+      Date.parse(row.observedAt) <= Date.parse(feed.meta.fetchedAt)
+      && [row.waterLevel, row.rain, row.rain12h].some(Number.isFinite)));
+}
+
+let checkedAt = -Infinity;
+async function fetchEwsShared(): Promise<DwrFeed> {
+  const start = Date.now();
+  const memory = peekCache<DwrFeed>(EWS_CACHE_KEY);
+  if (usable(lastGood) && start >= checkedAt && start - checkedAt < TTL * 1000) return lastGood;
   const cache = floodSnapshotCache();
   const key = new Request(DWR_SNAPSHOT_KEY);
-  let shared = await readEwsSnapshot(cache, key);
-  if (shared.kind !== "hit" || shared.age > TTL * 1000) {
-    const durable = await readDurableEvidence();
-    if (durable.kind === "hit" && (shared.kind !== "hit" || durable.age < shared.age)) shared = durable;
+  // Compare both stores even on a regional hit. One durable GET per
+  // coalesced refresh, never a second lookup after the display deadline.
+  const [shared, durable] = await Promise.all([readEwsSnapshot(cache, key), readDurableEvidence()]);
+  const candidates = [
+    ["memory", lastGood], ["persisted", memory],
+    ["regional", shared.kind === "hit" ? shared.feed : undefined],
+    ["durable", durable.kind === "hit" ? durable.feed : undefined],
+  ] as const;
+  let selected: DwrFeed | undefined;
+  let tier = "none";
+  const rejected: string[] = [];
+  for (const [name, candidate] of candidates) {
+    if (!usable(candidate)) {
+      rejected.push(name + (candidate ? ":invalid-or-expired" : ":absent"));
+      continue;
+    }
+    const best: DwrFeed = selected ? reconcileDwr(candidate, selected) : candidate;
+    if (selected && best === selected) {
+      rejected.push(name + ":older-or-duplicate");
+      continue;
+    }
+    selected = best;
+    tier = name;
   }
-  const localAge = lastGood ? Date.now() - Date.parse(lastGood.meta.fetchedAt) : NaN;
-  const snapshot: SnapshotRead = lastGood && localAge >= 0 && localAge <= STALE_SERVE_S * 1000
-    && (shared.kind !== "hit" || localAge < shared.age)
-    ? { kind: "hit", feed: lastGood, age: localAge } : shared;
-  if (snapshot.kind === "hit") {
-    if (snapshot.age <= TTL*1000) return snapshot.feed;
-    const retained = snapshot.feed.meta.fallbackTier === "cache" ? snapshot.feed : asSnapshot(snapshot.feed);
-    const refresh = loadEwsSnapshot(cache, key).catch(err => {
-      console.warn("DWR background refresh failed", (err as Error).message);
-      return retained;
-    });
-    // A warm isolate already serves its previous feed while this refresh runs.
-    // Cache the upstream result as soon as it arrives.
-    if (hasCacheEntry(EWS_CACHE_KEY)) return refresh;
-    await finishBackgroundWork(refresh, false);
+  const classifiedAt = selected ? latestDwrObservation(selected) : NaN;
+  console.info("DWR selection", { tier, rejected, regional: shared.kind, durable: durable.kind,
+    observedAt: Number.isFinite(classifiedAt) ? new Date(classifiedAt).toISOString() : null,
+    fetchedAt: selected?.meta.fetchedAt, remainingMs: Math.max(0, DISPLAY_BUDGET_MS - (Date.now() - start)) });
+  checkedAt = Date.now();
+  if (selected) {
+    const age = Date.now() - Date.parse(selected.meta.fetchedAt);
+    const retained = tier === "memory" && age < TTL * 1000 ? selected : asSnapshot(selected);
+    lastGood = retained;
+    setCache(EWS_CACHE_KEY, retained, TTL);
+    if (age >= TTL * 1000) {
+      const refresh = singleFlight("dwr-origin", 55_000, () => loadEwsSnapshot(cache, key));
+      await finishBackgroundWork(refresh.catch(() => console.warn("DWR background refresh failed")), false);
+    }
     return retained;
   }
-  return loadWithEarlyRetry(cache, key);
+  try {
+    return await singleFlight("dwr-origin", 55_000, () => loadWithEarlyRetry(cache, key));
+  } catch (err) {
+    const status = err instanceof Error && /non-OK (\d{3})\b/.exec(err.message)?.[1];
+    const reason = shared.kind === "failed" || durable.kind === "failed"
+      ? "last-good snapshot could not be read" : "no last-good snapshot is stored";
+    return { features: [], meta: { source: "dwr-ews", ageMinutes: 0,
+      fetchedAt: lastGood?.meta.fetchedAt ?? new Date().toISOString(), fallbackTier: "unavailable",
+      note: "DWR EWS unreachable " + (status || "") + " — " + reason + ". Retries automatically." } };
+  }
 }
 
 // DWR serves the whole country in one response. A slow transfer must still
@@ -307,39 +358,13 @@ async function withinEwsBudget<T>(work: Promise<T>, ms: number): Promise<T> {
 
 export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
   try {
-    const work = cached(EWS_CACHE_KEY, TTL, fetchEwsShared, STALE_SERVE_S, true);
-    const feed = ageEwsFeed(await withinEwsBudget(work, DISPLAY_BUDGET_MS));
-    if (lastGood && Date.parse(lastGood.meta.fetchedAt) > Date.parse(feed.meta.fetchedAt)) {
-      return ageEwsFeed(lastGood);
-    }
-    return feed;
-  } catch (err) {
-    if (lastGood && ageEwsFeed(lastGood).features.length) return ageEwsFeed(asSnapshot(lastGood));
-    // The origin is down. If a last-good snapshot exists, serve it — an
-    // outage must not blank the official layer while its own last reading is
-    // still in hand. It is marked as a snapshot, never as live.
-    const cache = floodSnapshotCache();
-    const snapshot = await readEwsSnapshot(cache, new Request(DWR_SNAPSHOT_KEY));
-    if (snapshot.kind === "hit") {
-      return ageEwsFeed(asSnapshot(snapshot.feed));
-    }
-    // Nothing good cached: an honest outage, not a cached empty "feed" —
-    // and the note says WHICH kind of nothing it is, because a read that
-    // timed out is not the same as a snapshot that was never stored.
-    const fetchedAt = new Date().toISOString();
-    const snapshotReason = snapshot.kind === "failed"
-      ? ` and the last-good snapshot could not be read (${snapshot.reason})`
-      : " and no last-good snapshot is stored";
-    return {
-      features: [],
-      meta: {
-        source: "dwr-ews",
-        fetchedAt,
-        ageMinutes: 0,
-        fallbackTier: "unavailable",
-        note: `DWR EWS unreachable — ${(err as Error).message}${snapshotReason}. Retries automatically.`,
-      },
-    };
+    const work = singleFlight("dwr-display", 75_000, fetchEwsShared);
+    const feed = await withinEwsBudget(work, DISPLAY_BUDGET_MS);
+    return ageEwsFeed(usable(lastGood) ? reconcileDwr(feed, lastGood) : feed);
+  } catch {
+    if (usable(lastGood)) return ageEwsFeed(asSnapshot(lastGood));
+    return { features: [], meta: { source: "dwr-ews", fetchedAt: new Date().toISOString(),
+      ageMinutes: 0, fallbackTier: "unavailable", note: "DWR observation deadline exceeded. Retrying." } };
   }
 }
 
@@ -349,7 +374,7 @@ export async function fetchEwsStations(): Promise<NormalizedFeed<EwsStation>> {
  */
 export async function probeEwsStations(): Promise<NormalizedFeed<EwsStation>> {
   const cache = floodSnapshotCache();
-  const probe = loadWithEarlyRetry(cache, new Request(DWR_SNAPSHOT_KEY));
+  const probe = singleFlight("dwr-origin", 55_000, () => loadWithEarlyRetry(cache, new Request(DWR_SNAPSHOT_KEY)));
   return ageEwsFeed(await withinEwsBudget(probe, DISPLAY_BUDGET_MS));
 }
 
@@ -409,7 +434,7 @@ async function fetchEwsInner(): Promise<NormalizedFeed<EwsStation>> {
           warn: s.warn ?? null,
           // Missing measurement time stays unknown; a retrieval is not a measurement.
           observedAt,
-          stale: !Number.isFinite(ageMs) || ageMs < -5 * 60_000 || ageMs > EWS_STALE_AFTER_H * 3_600_000,
+          stale: !Number.isFinite(ageMs) || ageMs < 0 || ageMs > EWS_STALE_AFTER_H * 3_600_000,
         };
       })
       .filter((s) => s.id !== "" && s.lat !== 0 && s.lng !== 0);

@@ -48,9 +48,19 @@ export const CITATION_BIBTEX = `@misc{thiengburanathum2026lastmile,
 export default function ResearchPage() {
   const [copied, setCopied] = useState<"" | "apa" | "bibtex" | "error">("");
 
+  const [model, setModel] = useState(() => typeof window !== "undefined" && window.location.hash === "#model-3d");
   useEffect(() => {
-    document.title = "Research · The last mile is institutional | NST";
+    const navigate = () => setModel(window.location.hash === "#model-3d");
+    window.addEventListener("hashchange", navigate);
+    return () => window.removeEventListener("hashchange", navigate);
   }, []);
+  useEffect(() => {
+    document.title = model ? "3D findings · ผลศึกษาแบบจำลอง | NST" : "Research · The last mile is institutional | NST";
+    if (model || window.location.hash === "#paper-title") {
+      document.getElementById(model ? "model-3d" : "paper-title")?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  }, [model]);
 
   const copy = async (kind: "apa" | "bibtex") => {
     try {
@@ -65,13 +75,15 @@ export default function ResearchPage() {
     <main className="research" lang="en">
       <header className="research-head">
         <a href="/" className="research-head__back" aria-label="Back to the city map">← City map</a>
-        <span className="research-head__place">Research · <span lang="th">งานวิจัย</span></span>
+        {model ? <a className="research-head__back" href="#paper-title">Preprint · <span lang="th">บทความ</span></a> : <span className="research-head__place">Research · <span lang="th">งานวิจัย</span></span>}
       </header>
 
-      <div className="research-body">
-        <article className="research-paper" aria-labelledby="paper-title">
+      {model ? <BuildingFindings /> : <div className="research-body">
+        <div className="research-paper">
+          <a className="research-model-link" href="#model-3d">3D findings · <span lang="th">ผลศึกษาแบบจำลอง 3 มิติ</span> →</a>
+          <article aria-labelledby="paper-title">
           <p className="research-status">{PAPER.status}</p>
-          <h1 id="paper-title" className="research-title">The Last Mile Is Institutional</h1>
+          <h1 id="paper-title" tabIndex={-1} className="research-title">The Last Mile Is Institutional</h1>
           <p className="research-subtitle">{PAPER.subtitle}</p>
           <div className="research-actions research-actions--paper">
             <a className="btn btn--primary" href={PAPER.html} target="_blank" rel="noopener">Read HTML ↗</a>
@@ -103,8 +115,6 @@ export default function ResearchPage() {
 
           <p className="research-prose">These are dated research observations, not the current flood situation. <a href="/mayor-desk">Open the current mayor’s desk →</a></p>
 
-          <BuildingFindings />
-
           <section aria-labelledby="question-title">
             <h2 id="question-title" className="research-h2">The question</h2>
             <p className="research-prose">
@@ -126,14 +136,15 @@ export default function ResearchPage() {
               </span>
             </div>
           </section>
-        </article>
+          </article>
+        </div>
 
         <section className="research-viewer" aria-label="Paper (accessible HTML)">
           {/* Static, script-free reading pane: production keeps X-Frame-Options DENY.
               A network iframe would be blocked; sandboxed srcDoc needs no framing exception. */}
           <iframe title="The last mile is institutional — accessible preprint" srcDoc={paperHtml} sandbox="" />
         </section>
-      </div>
+      </div>}
     </main>
   );
 }

@@ -1,3 +1,4 @@
+import { latestDwrReports } from "@nst/shared";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   ewsAlertState,
@@ -37,7 +38,7 @@ describe("the official alert state is never guessed", () => {
     expect(state.checked).toBe(2);
     expect(state.maxTier).toBe(0);
     expect(state.alerting).toHaveLength(0);
-    expect(ewsStatusLine(state)).toBe("ไม่มีประกาศเตือนจาก DWR ขณะนี้ (ตรวจ 2 สถานีที่มีรายงานปัจจุบัน)");
+    expect(ewsStatusLine(state)).toBe("ไม่พบสถานะเตือน DWR ใน 2 สถานีที่มีรายงานปัจจุบัน");
   });
 
   it("an unreadable source is NOT the same sentence as no alert", () => {
@@ -160,4 +161,15 @@ it("English briefing non-alert wording is scoped to current returned stations",(
  expect(ewsStatusLineEn(state)).toContain("current reporting stations");
  expect(ewsStatusLineEn(state)).toContain("1 checked");
  expect(ewsStatusLineEn(state)).not.toContain("in force");
+});
+
+it("a later zero supersedes a prior DWR warning in either order", () => {
+  const warning = station({ id: "A", observedAt: minutesAgo(10), status: 3 });
+  const cleared = station({ id: "A", observedAt: minutesAgo(2), status: 0 });
+  for (const rows of [[warning, cleared], [cleared, warning]]) {
+    const state = ewsAlertState(latestDwrReports(rows, NOW), NOW);
+    expect(state).toMatchObject({ checked: 1, maxTier: 0, alerting: [] });
+    expect(state.previousAlert).toBeUndefined();
+  }
+  expect(ewsAlertState(latestDwrReports([warning, { ...cleared, observedAt: minutesAgo(-1) }], NOW), NOW).maxTier).toBe(3);
 });

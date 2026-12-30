@@ -1,4 +1,4 @@
-import { isCurrentObservation } from "@nst/shared";
+import { BANK_REVIEW_MARGIN_M, isCurrentObservation } from "@nst/shared";
 /**
  * situationHeadline — the one sentence a mayor needs above the fold:
  * which gauge is worst, how long until it overtops, what to do, and how old
@@ -84,6 +84,7 @@ export type HeadlineLang = "en" | "th";
 
 export function buildSituationHeadline(opts: {
   gauges: WaterGauge[];
+  now?: number;
   basins?: BasinWaterBalance[];
   cameras?: CctvCamera[];
   ageMinutes: number | null;
@@ -93,11 +94,12 @@ export function buildSituationHeadline(opts: {
   lang?: HeadlineLang;
 }): SituationHeadline {
   const th = opts.lang === "th";
-  const gauges = opts.tier === "scenario" ? [] : opts.gauges.filter(g => isCurrentObservation(g.observedAt));
+  const now = opts.now ?? Date.now();
+  const gauges = opts.tier === "scenario" ? [] : opts.gauges.filter(g => isCurrentObservation(g.observedAt, now));
   const basins = opts.basins ?? [];
   const cameras = opts.cameras ?? [];
   const feedFreshness = th ? freshnessTh(opts.ageMinutes, opts.tier) : freshnessOf(opts.ageMinutes, opts.tier);
-  const observationAges = gauges.map(g => Math.max(0, Math.round((Date.now() - Date.parse(g.observedAt)) / 60_000)));
+  const observationAges = gauges.map(g => Math.max(0, Math.round((now - Date.parse(g.observedAt)) / 60_000)));
   const lo = Math.min(...observationAges); const hi = Math.max(...observationAges);
   const range = lo === hi ? `${lo}` : `${lo}–${hi}`;
   const freshness = observationAges.length ? `${th ? `ข้อมูลตรวจวัดอายุ ${range} นาที` : `Readings ${range} min old`} · ${feedFreshness}` : feedFreshness;
@@ -122,7 +124,7 @@ export function buildSituationHeadline(opts: {
 
   // 1. Already over the bank.
   const over = gauges
-    .filter((g) => (g.situationLevel ?? 0) >= 5 || (g.bankMsl != null && g.bankMsl !== 0 && g.diffFromBank != null && g.diffFromBank >= 0))
+    .filter((g) => g.bankMsl !== 0 && g.diffFromBank != null && g.diffFromBank >= 0)
     .sort((a, b) => (b.diffFromBank ?? 0) - (a.diffFromBank ?? 0))[0];
   if (over) {
     const lvl = over.levelMsl != null ? `${over.levelMsl.toFixed(2)} m` : "—";
@@ -130,7 +132,7 @@ export function buildSituationHeadline(opts: {
       const aboveTh = over.diffFromBank != null && over.diffFromBank > 0 ? ` สูงกว่าตลิ่ง ${over.diffFromBank.toFixed(2)} ม.` : "";
       return {
         level: "critical",
-        headline: `${place(over)} น้ำล้นตลิ่ง${aboveTh}`,
+        headline: `${place(over)} ${over.diffFromBank === 0 ? "น้ำถึงตลิ่ง" : "น้ำล้นตลิ่ง"}${aboveTh}`,
         detail: `ระดับน้ำ ${lvl.replace(" m", " ม.")} · ${trendTh(over.trend)}${over.amphoe ? ` · ${over.amphoe}` : ""}`,
         action: `แจ้งเตือนประชาชนริม${over.riverName || "ลำน้ำนี้"} และส่งทีมตอบสนอง ยืนยันจากกล้องที่ใกล้ที่สุด`,
         freshness,
@@ -141,7 +143,7 @@ export function buildSituationHeadline(opts: {
     const above = over.diffFromBank != null && over.diffFromBank > 0 ? ` by ${over.diffFromBank.toFixed(2)} m` : "";
     return {
       level: "critical",
-      headline: `${place(over)} is over its bank${above}`,
+      headline: `${place(over)} is ${over.diffFromBank === 0 ? "at" : "over"} its bank${above}`,
       detail: `Water level ${lvl} · ${over.trend === "unknown" ? "Trend unconfirmed" : over.trend}${over.amphoe ? ` · ${over.amphoe}` : ""}`,
       action: `Warn residents along ${over.riverName || "this waterway"} and send the response team. Confirm on the nearest camera.`,
       freshness,
@@ -236,6 +238,16 @@ export function buildSituationHeadline(opts: {
     };
   }
 
+  const near = gauges.find(g => g.diffFromBank != null && g.diffFromBank >= -BANK_REVIEW_MARGIN_M);
+  if (near) {
+    return {
+      level: "watch", gauge: near, camera: withCamera(near), freshness,
+      headline: th ? `${near.name} อยู่ในเกณฑ์ตรวจสอบ` : `${near.name} is inside the local bank review margin`,
+      detail: th ? "เกณฑ์นี้ไม่ใช่ประกาศเตือน" : "This threshold is a local check, not an official warning.",
+      action: th ? "ตรวจยืนยันกับเจ้าหน้าที่เวร" : "Verify with the duty officer",
+    };
+  }
+
   // No ranked hazard is not proof of safety, especially with missing references.
   const assessed = gauges.filter(g => Number.isFinite(g.situationLevel) || Number.isFinite(g.fullnessPct) || Number.isFinite(g.diffFromBank)).length;
   return {
@@ -243,7 +255,7 @@ export function buildSituationHeadline(opts: {
     headline: th ? `ยังไม่พบสัญญาณระดับเฝ้าระวังจากข้อมูลที่ประเมินได้ ${assessed} แห่ง` : `No watch-level signal in ${assessed} assessable gauges`,
     detail: th ? `มีข้อมูลล่าสุด ${gauges.length} แห่ง · ไม่ใช่การยืนยันว่าปลอดภัย · ยังประเมินเวลาล้นตลิ่งไม่ได้` : `${gauges.length} recent stations; coverage may be incomplete. This is not an all-clear. Overtopping time is not established.`,
     action: th ? "ตรวจสอบสถานีที่ขาดข้อมูล กล้อง และรายงานภาคสนาม เฝ้าระวังต่อ" : "Check missing stations, cameras and field reports. Continue monitoring.",
-    freshness, gauge: null, camera: null,
+    freshness, gauge: gauges[0], camera: withCamera(gauges[0]),
   };
 }
 

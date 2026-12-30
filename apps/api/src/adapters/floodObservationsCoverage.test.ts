@@ -203,3 +203,24 @@ it("keeps the briefing's observations when the optional context cache rejects", 
     spy.mockRestore();
   }
 });
+
+for (const expired of ["water", "rain"] as const) {
+  it(`rechecks the direct ThaiWater ${expired} clock on a warm cache hit`, async () => {
+    const edge = new Date(now - 120 * 60_000).toISOString();
+    const station = { tele_station_lat: 8.43, tele_station_long: 99.96, min_bank: 0 };
+    const request = vi.fn(async (url: string) => Response.json({
+      data: url.includes("/waterlevel?") ? [{ station, id: 1, waterlevel_msl: 1,
+        diff_wl_bank: 1, diff_wl_bank_text: "สูงกว่าตลิ่ง", waterlevel_datetime: expired === "water" ? edge : observation }]
+        : [{ station, id: 2, rain_24h: 0, rainfall_datetime: expired === "rain" ? edge : observation }],
+    }));
+    vi.stubGlobal("fetch", request);
+    const initial = await fetchFloodObservations();
+    expect(initial.water.features[0]).toMatchObject({ levelMsl: 1, diffFromBank: null });
+    expect(initial.rain.features[0].rain24h).toBe(0);
+    vi.setSystemTime(now + 1);
+    const warm = await fetchFloodObservations();
+    expect(warm[expired].meta).toMatchObject({ fallbackTier: "unavailable", excludedStationCount: 1 });
+    expect(warm[expired === "rain" ? "water" : "rain"].features).toHaveLength(1);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+}

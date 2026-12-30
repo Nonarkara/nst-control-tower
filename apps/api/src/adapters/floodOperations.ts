@@ -1,4 +1,6 @@
-import { type FloodOperations, type NormalizedFeed, type RainWindPoint, type RainfallStation, type WaterGauge } from "@nst/shared";
+import { ageOperationalFeed } from "../lib/operationalFeed.js";
+import { FLOOD_BRIEFING_BUDGET, verifiedBank, isCurrentObservation, hasRainReading, hasRiverReading,
+  type BriefingCoverage, type FloodOperations, type NormalizedFeed, type RainWindPoint, type RainfallStation, type WaterGauge } from "@nst/shared";
 import { cachedWithStale, finishBackgroundWork } from "../lib/cache.js";
 import { fetchJsonOrThrow } from "./common.js";
 import { fetchRainfall, fetchWaterGauges } from "./thaiwater.js";
@@ -96,12 +98,14 @@ async function fetchTide(): Promise<FloodOperations["tide"]> {
 async function readObservation<T>(load: () => Promise<NormalizedFeed<T>>, source: string): Promise<NormalizedFeed<T>> {
   const work = Promise.resolve().then(load);
   try {
-    return await withinOperationsDeadline(work, 20_000);
-  } catch {
+    const result = await withinOperationsDeadline(work, FLOOD_BRIEFING_BUDGET.observationsMs);
+    if (!Array.isArray(result?.features) || !result.meta) throw new Error("Invalid observation feed");
+    return result;
+  } catch (error) {
     // A cold relay can complete after the page budget. Let it warm the shared cache.
     await finishBackgroundWork(work.catch(() => {}), false);
     return { features: [], meta: { source, fetchedAt: new Date().toISOString(), ageMinutes: 0,
-      fallbackTier: "unavailable", note: "Observation feed exceeded its deadline or failed. Retries automatically." } };
+      fallbackTier: "unavailable", note: error instanceof Error && error.message === "Operational source deadline exceeded" ? "Observation deadline exceeded" : "Observation feed failed" } };
   }
 }
 
@@ -115,7 +119,27 @@ export async function fetchFloodObservations() {
   return { water, rain };
 }
 
+function delivered<T extends { observedAt: string }>(
+  feed: NormalizedFeed<T>, usable: (row: T) => boolean, now: number,
+) {
+  const { meta, features } = ageOperationalFeed(feed, now);
+  const eligible = meta.fallbackTier === "live" || meta.fallbackTier === "cache";
+  const rows = eligible ? features.filter(row => row && isCurrentObservation(row.observedAt, now) && usable(row)) : [];
+  const excluded = (meta.excludedStationCount ?? 0) + feed.features.length - rows.length;
+  const coverage: BriefingCoverage = {
+    returned: rows.length, excluded, usableRecent: rows.length,
+    lastObservedAt: rows.reduce<string | null>((last, row) =>
+      !last || Date.parse(row.observedAt) > Date.parse(last) ? row.observedAt : last, null),
+    sourceAgeMinutes: meta.ageMinutes,
+    reason: !eligible ? (meta.note === "Observation deadline exceeded" ? "deadline" : "unavailable")
+      : !rows.length ? "no-recent-reading" : excluded ? "partial" : meta.fallbackTier === "cache" ? "retained" : null,
+  };
+  return { features: rows, coverage, meta: { ...meta, excludedStationCount: excluded,
+    ...(!rows.length ? { fallbackTier: "unavailable" as const } : {}) } };
+}
+
 export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperations>> {
+  const started = Date.now();
   const observationsWork = fetchFloodObservations();
   const contextWork = cachedWithStale("flood-operations-context", 60, async () => {
     const weatherWork = withinOperationsDeadline(fetchFloodWeather());
@@ -146,17 +170,26 @@ export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperat
       gaps: [...gaps, ...(c?.errors ?? [])],
     };
   }, 600, true);
-  const optional = contextWork.catch(error => {
-    console.error("Flood briefing context failed", error);
-    const gap = "Supplementary flood context unavailable";
+  // Observe failures immediately even when the core feeds are still pending.
+  const optional = contextWork.catch(() => null);
+  const observations = await observationsWork;
+  const ready = Date.now();
+  const context = await withinOperationsDeadline(optional, FLOOD_BRIEFING_BUDGET.optionalMs).catch(() => {
+    void finishBackgroundWork(optional, false);
+    return undefined;
+  });
+  const supplementary = context ?? (() => {
+    const gap = context === undefined ? "Supplementary flood context deadline exceeded" : "Supplementary flood context unavailable";
     return {
       weather: [], weatherFetchedAt: null, tide: null,
       context: { fetchedAt: new Date().toISOString(), wetness: null, rainTrend: null, tmd: null, errors: [gap] },
       cameraCounts: { total: 0, online: 0, unknown: 0 }, gaps: [gap],
     };
-  });
-  const [{water: w, rain: r}, context] = await Promise.all([observationsWork, optional]);
-  const gaps = [...context.gaps];
+  })();
+  const done = Date.now();
+  const w = delivered({ ...observations.water, features: observations.water.features.filter(Boolean).map(verifiedBank) }, hasRiverReading, done);
+  const r = delivered(observations.rain, hasRainReading, done);
+  const gaps = [...supplementary.gaps];
   if (!w.features.length) gaps.push("No usable river-gauge observations");
   if (!r.features.length) gaps.push("No usable rain-gauge observations");
   if (w.meta.fallbackTier === "cache" || r.meta.fallbackTier === "cache") gaps.push("HII observations from last-good cache; source refresh pending or unavailable — verify station timestamps");
@@ -164,7 +197,9 @@ export async function fetchFloodOperations(): Promise<NormalizedFeed<FloodOperat
   if (r.meta.excludedStationCount) gaps.push(`${r.meta.excludedStationCount} rain station(s) excluded; conditions unconfirmed`);
   const now = new Date().toISOString();
   const feature: FloodOperations = {
-    ...context, generatedAt: now, gauges: w.features, rain: r.features, waterMeta: w.meta, rainMeta: r.meta, gaps,
+    coverage: { water: w.coverage, rain: r.coverage },
+    timing: { observationsMs: ready - started, optionalWaitMs: done - ready, totalMs: done - started, clientBudgetMs: FLOOD_BRIEFING_BUDGET.clientMs },
+    ...supplementary, generatedAt: now, gauges: w.features, rain: r.features, waterMeta: w.meta, rainMeta: r.meta, gaps,
   };
   return { features: [feature], meta: { source: "HII via ThaiWater or FloodDash; TMD via FloodDash; Open-Meteo models",
     fetchedAt: now, ageMinutes: 0, fallbackTier: "scenario", note: "Operational synthesis, not an official warning or calibrated inundation prediction" } };

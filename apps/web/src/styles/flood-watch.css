@@ -154,14 +154,19 @@
   .flood-watch-utilities { display: grid; grid-template-columns: minmax(0, 1fr); }
   .flood-watch-utilities .flood-watch-actions {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) repeat(3, auto);
     width: 100%;
     align-items: stretch;
   }
-  .flood-watch-utilities .flood-watch-actions > a { font-size: var(--text-sm); line-height: 1.35; }
+  .flood-watch-utilities .flood-watch-actions > * { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .flood-watch-utilities .flood-watch-actions > a { font-size: var(--text-sm); line-height: 1.35; text-wrap: balance; }
   .flood-watch .flood-watch-utilities button { padding: 4px 8px; }
 }
 @media screen and (max-width: 680px) {
+  /* Two links on the first row, three equal actions on the second. */
+  .flood-watch-utilities .flood-watch-actions { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .flood-watch-utilities .flood-watch-actions > a { grid-column: span 3; justify-content: center; text-align: center; }
+  .flood-watch-utilities .flood-watch-actions > button { grid-column: span 2; }
   .flood-watch-head { padding-bottom: 4px; }
   .flood-watch section.flood-watch-decision { padding-block: 10px; gap: 8px; }
   .flood-watch-decision__official { padding-top: 8px; }
@@ -173,11 +178,13 @@
 }
 @media screen and (max-width: 359px) {
   .flood-watch .flood-watch-utilities button { padding-inline: 4px; justify-content: center; }
-  .flood-watch-utilities .flood-watch-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .flood-watch-utilities .flood-watch-actions > a { grid-column: 1 / -1; }
 }
 
+.flood-watch-print-sources { display: none; }
+.watch-source b { overflow-wrap: anywhere; }
 @media print {
+  .flood-watch-print-sources { display: block; }
+  .flood-watch-layout[hidden] { display: none; }
   .flood-watch { max-width: none; font-size: 10pt; }
   .flood-watch-head { display: block; }
   .flood-watch-layout { display: block; }

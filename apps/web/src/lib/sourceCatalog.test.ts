@@ -89,6 +89,7 @@ describe("adapterNameFor — known routes", () => {
   it("maps flood/water sub-paths correctly", () => {
     expect(adapterNameFor("/api/flood/gauges")).toBe("flood-gauges");
     expect(adapterNameFor("/api/flood/dam")).toBe("flood-dam");
+    expect(adapterNameFor("/api/flood/operations")).toBe("flood-operations");
     expect(adapterNameFor("/api/water/gauges")).toBe("thaiwater-gauges");
     expect(adapterNameFor("/api/water/rain")).toBe("thaiwater-rain");
     expect(adapterNameFor("/api/water/ews")).toBe("dwr-ews");

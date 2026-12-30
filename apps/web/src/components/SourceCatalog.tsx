@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  SOURCE_CATALOG, floodSourceStatus,
+  SOURCE_CATALOG, floodSourceStatus, type selectFloodGauge,
   type SourceCategory,
   type SourceStatus,
 } from "@nst/shared";
@@ -8,45 +8,27 @@ import {
   CATEGORY_LABEL, adapterNameFor,
 } from "../lib/sourceCatalog";
 import { FloodSourceDetails, type FloodSources } from "./FloodSourceDetails";
+import { useLocale } from "../hooks/useLocale";
+import { bankReviewLabel, gaugeEvidence } from "../lib/gaugeReading";
 import { Dialog } from "./Dialog";
-
-import { API_BASE } from "../lib/apiBase";
 
 interface HealthPayload {
   system: { status: string; healthy: number; degraded: number; down: number; total: number };
   adapters: import("@nst/shared").AdapterHealth[];
 }
 
-interface Props { open: boolean; onClose: () => void; floodSources?: FloodSources; now?: number }
+interface Props { health: HealthPayload | null; open: boolean; onClose: () => void; floodSources?: FloodSources; now?: number; decision?: ReturnType<typeof selectFloodGauge>; gaugeSource?: string }
 
 const FILTERS = ["all", "live", "ready", "planned", "research", "stub"] as const;
 const CATEGORIES = Object.keys(CATEGORY_LABEL) as SourceCategory[];
 
 /** Browse the source catalogue and inspect runtime health beside the selected source. */
-export function SourceCatalog({ open, onClose, floodSources, now }: Props) {
+export function SourceCatalog({ health, open, onClose, floodSources, now, decision, gaugeSource }: Props) {
+  const thai = useLocale().locale === "th";
+  const evidence = decision && gaugeEvidence(decision.gauge, decision.state, gaugeSource, thai ? "th" : "en");
   const [filter, setFilter] = useState<"all" | SourceStatus>("all");
   const [category, setCategory] = useState<SourceCategory | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [health, setHealth] = useState<HealthPayload | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/health/detailed`);
-        if (!res.ok) throw new Error("Adapter health unavailable");
-        const json = (await res.json()) as HealthPayload;
-        if (!Array.isArray(json?.adapters) || !json.system) throw new Error("Invalid adapter health");
-        if (!cancelled) setHealth(json);
-      } catch {
-        if (!cancelled) setHealth(null);
-      }
-    };
-    load();
-    const id = window.setInterval(load, 60_000);
-    return () => { cancelled = true; window.clearInterval(id); };
-  }, [open]);
 
   const healthByAdapter = useMemo(() => {
     const map = new Map<string, import("@nst/shared").AdapterHealth>();
@@ -100,10 +82,11 @@ export function SourceCatalog({ open, onClose, floodSources, now }: Props) {
       onClose={onClose}
       size="lg"
       className="sources-dialog"
-      title={`SOURCES · ${SOURCE_CATALOG.length}`}
+      title={`${thai ? "แหล่งข้อมูล" : "SOURCES"} · ${SOURCE_CATALOG.length}`}
     >
-      {floodSources && <FloodSourceDetails sources={floodSources} now={checkedAt} details="unavailable" />}
-      {retainedNotes.length > 0 && <details className="sources-context"><summary>Flood feed notes</summary>
+      {evidence && <p><strong>{evidence.title}</strong><br />{evidence.clock} · {bankReviewLabel(thai ? "th" : "en")} · <a href="/flood-ops#duty-actions">{evidence.action}</a></p>}
+      {floodSources && <FloodSourceDetails thai={thai} sources={floodSources} now={checkedAt} details="unavailable" />}
+      {retainedNotes.length > 0 && <details className="sources-context"><summary>{thai ? "หมายเหตุแหล่งข้อมูลน้ำท่วม" : "Flood feed notes"}</summary>
         <ul>{retainedNotes.map(([key, coverage]) => <li key={key}><strong>{key}</strong> · {coverage.note}</li>)}</ul>
       </details>}
       {sysStatus && (

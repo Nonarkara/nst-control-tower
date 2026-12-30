@@ -88,7 +88,9 @@ export async function fetchTextOrNull(url: string, init?: RequestInit, timeoutMs
   }
 }
 
-class UpstreamHttpError extends Error {}
+export class UpstreamError extends Error {
+  constructor(message: string, readonly category: string) { super(message); }
+}
 
 // Despite the name, this used to swallow every failure and resolve null — which meant
 // cachedWithStale's stale-if-error fallback (lib/cache.ts) never engaged for any adapter
@@ -106,7 +108,7 @@ export async function fetchJsonOrThrow<T>(url: string, init?: RequestInit, timeo
       }, async (res) => {
         if (res.ok) return { ok: true, data: await res.json() as T };
         if (res.status === 429) return { ok: false };
-        throw new UpstreamHttpError(`fetchJsonOrThrow non-OK ${res.status} ${redactUrl(url)}`);
+        throw new UpstreamError(`fetchJsonOrThrow non-OK ${res.status} ${redactUrl(url)}`, "HTTP " + res.status);
       }, remaining);
       if (result.ok) return result.data;
       if (!result.ok) {
@@ -117,9 +119,12 @@ export async function fetchJsonOrThrow<T>(url: string, init?: RequestInit, timeo
         continue;
       }
     } catch (err) {
-      if (err instanceof UpstreamHttpError) throw err;
-      throw new Error(`fetchJsonOrThrow error ${redactUrl(url)}: ${(err as Error).message}`);
+      if (err instanceof UpstreamError) throw err;
+      const category = err instanceof SyntaxError ? "malformed JSON"
+        : err instanceof Error && err.message.includes("timed out") ? "timeout"
+        : err instanceof Error && err.name === "AbortError" ? "cancelled" : "network";
+      throw new UpstreamError("fetchJsonOrThrow error " + redactUrl(url) + ": " + (err as Error).message, category);
     }
   }
-  throw new Error(`fetchJsonOrThrow rate-limited, gave up ${redactUrl(url)}`);
+  throw new UpstreamError(`fetchJsonOrThrow rate-limited, gave up ${redactUrl(url)}`, "HTTP 429");
 }

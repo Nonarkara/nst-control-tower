@@ -1,0 +1,32 @@
+{
+  "revision": "ced118cb29ec-c9e182b40eff",
+  "coverageSha256": "ced118cb29ecf0e4a82e58fccf9d21fa22a0976b0d419e545cda9451c57aba01",
+  "observationsSha256": "c9e182b40eff2a97e3119c0883922c4606256ef7b8da8bee0a33776967f36d33",
+  "csvSha256": "63d009a023f42609560bc1a91971177a78339d3f078466e460be2e4a5d7f9836",
+  "coverage": {
+    "path": "public/geo/nst/building-coverage.json",
+    "original": "OpenStreetMap contributors (ODbL), original map count as reported by the project",
+    "additional": "Microsoft Global ML Building Footprints (CDLA-Permissive-2.0)",
+    "source": "https://github.com/microsoft/GlobalMLBuildingFootprints",
+    "tilesUploadedAt": "2026-08-13",
+    "retrievedAt": null,
+    "imageryCapturedAt": null,
+    "extent": "Municipal boundary plus eastern HII road-survey convex hull, an extraction window only",
+    "bboxWestSouthEastNorth": [99.91, 8.375, 100.04, 8.495],
+    "filter": "Use retained counts after outside, invalid, overlap and self-overlap exclusions. OSM takes precedence when overlap exceeds 35% of the smaller polygon.",
+    "redistribution": "Counts only here. Review upstream conditions before distributing geometry. Microsoft notices accompany the local coverage file."
+  },
+  "observations": {
+    "path": "src/data/roofObservations.json",
+    "source": "Visual review of Esri World Imagery against mapped footprints including OSM, Microsoft and a manual ID",
+    "url": "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer",
+    "license": "Esri imagery subject to provider terms. Separate permission for redistribution of review records unverified.",
+    "redistribution": "Aggregate counts only. Exclude imagery, IDs and notes.",
+    "retrievedAt": null,
+    "imageryCapturedAt": null,
+    "reviewedAt": "2026-10-21",
+    "lastUpdatedAt": "2026-10-30",
+    "extent": "Five selected windows. See areas in the input for centers, zoom or bounding box, pixel widths and image hashes.",
+    "filter": "Count resolved shapes per area over every reviewed footprint including open-air and unknown. Only the final window contains Microsoft IDs and uses a different image export."
+  }
+}

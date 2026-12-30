@@ -53,3 +53,27 @@ describe("readiness differs from liveness", () => {
     expect(body.feeds.water.error).toContain("relay origin unavailable");
   });
 });
+
+it("tracks the delivered briefing separately from catalog totals and active checks", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
+  try {
+    vi.mocked(fetchWaterGauges).mockRejectedValue(new Error("offline"));
+    vi.mocked(fetchRainfall).mockResolvedValue({ features: [
+      { observedAt: new Date().toISOString(), rain24h: 0 } as import("@nst/shared").RainfallStation,
+    ], meta });
+    const env = { ENVIRONMENT: "test" };
+    const briefing = await app.request("/api/flood/operations", {}, env);
+    expect(briefing.status).toBe(200);
+    expect(briefing.headers.get("Server-Timing")).toContain("observations;dur=");
+    const catalog = await (await app.request("/api/sources", {}, env)).json() as { sources: { apiPath?: string }[] };
+    expect(catalog.sources.filter(s => s.apiPath === "/api/flood/operations")).toHaveLength(1);
+    const diagnostics = await (await app.request("/api/health/detailed", {}, env)).json();
+    expect(diagnostics).toMatchObject({
+      catalog: { total: catalog.sources.length },
+      flood: { processAlive: true, lastBriefing: { coverage: {
+        water: { usableRecent: 0, reason: "unavailable" }, rain: { usableRecent: 1 },
+      } } },
+    });
+    expect(probeRainfall).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});

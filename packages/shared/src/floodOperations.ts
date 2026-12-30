@@ -14,7 +14,20 @@ export interface FloodRelayContext {
   tmd: { fetchedAt: string | null; days: { date: string; rain_pct: number | null; wind_dir_deg: number | null; wind_kmh: number | null; cond_th: string }[] } | null;
   errors: string[];
 }
+export const FLOOD_BRIEFING_BUDGET = { observationsMs: 20_000, optionalMs: 2_000, clientMs: 25_000 } as const;
+
+export interface BriefingCoverage {
+  returned: number;
+  excluded: number;
+  usableRecent: number;
+  lastObservedAt: string | null;
+  sourceAgeMinutes: number;
+  reason: "deadline" | "unavailable" | "no-recent-reading" | "partial" | "retained" | null;
+}
+
 export interface FloodOperations {
+  coverage?: { water: BriefingCoverage; rain: BriefingCoverage };
+  timing?: { observationsMs: number; optionalWaitMs: number; totalMs: number; clientBudgetMs: number };
   generatedAt: string;
   gauges: WaterGauge[]; rain: RainfallStation[];
   waterMeta: SourceMeta; rainMeta: SourceMeta;

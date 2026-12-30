@@ -1,10 +1,17 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { fetchEwsStations } from "./dwrEws";
+
+// A cold module import can outlive an individual test and its fetch spy.
+// Keep the entire fixture suite offline, even after per-test mock teardown.
+const originalFetch = globalThis.fetch;
+beforeAll(() => { globalThis.fetch = async () => { throw new Error("Unmocked DWR request"); }; });
+afterAll(() => { globalThis.fetch = originalFetch; });
+
 
 /**
  * DWR EWS adapter contract tests.
  *
- * The adapter uses cachedWithStale, so happy-path tests use vi.resetModules()
+ * The adapter keeps isolate-local evidence, so happy-path tests use vi.resetModules()
  * to bypass the module-level cache and re-import a fresh copy.
  */
 
@@ -315,7 +322,7 @@ describe("dwrEws — the official layer must not blank on an upstream outage", (
     const feed = await fresh();
 
     expect(feed.features).toHaveLength(1);
-    expect(feed.features[0].id).toBe("STN0503");
+    expect(feed.features[0]).toMatchObject({ id: "STN0503", statusKnown: false, waterLevel: 2.94 });
     // And it is marked as what it is: a last-good snapshot, never live.
     expect(feed.meta.fallbackTier).toBe("cache");
     expect(feed.meta.note).toContain("last-good snapshot");

@@ -39,7 +39,24 @@
 }
 
 @media(min-width:901px) {
-  .term-grid > section[aria-label="Water and air summary"] { grid-column:2; grid-row:1 / span 2; }
+  .term-grid > .term-air { grid-column:2; grid-row:1 / span 2; }
   .term-news { grid-column:1; grid-row:2; }
   .term-grid { grid-template-rows:auto 1fr; }
+}
+
+.term-water h2, .term-air-reading h3 { overflow-wrap: anywhere; }
+.term-water p { margin: var(--s-1) 0; }
+.term-water > a { display: inline-flex; align-items: center; min-height: 44px; }
+.term-water dl { margin: 0; }
+.term-water dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s-2);
+  padding-block: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+.term-water dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media(max-width:420px) {
+  .term-head, .term-body { padding: var(--s-2) var(--s-3); }
+  .term-grid { row-gap: var(--s-2); }
 }

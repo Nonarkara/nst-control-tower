@@ -35,3 +35,16 @@ it("keeps a usable cached feed available while refreshing its expired companion"
   expect(result.relayFromCache).toBe(true);
   await Promise.allSettled(lifetime);
 });
+
+for (const expired of ["water", "rain"] as const) {
+  it(`refreshes a recently retrieved snapshot when only ${expired} expired`, async () => {
+    const old = snapshot(10_000);
+    old[expired][0].obs_time = new Date(now - 120 * 60_000 - 1).toISOString();
+    vi.stubGlobal("caches", { default: { match: async () => Response.json(old), put: async () => {} } });
+    const fresh = snapshot(1_000);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(fresh)));
+    const result = await fetchRelay({ waitForRefresh: true });
+    expect(result[expired][0].obs_time).toBe(fresh[expired][0].obs_time);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+}

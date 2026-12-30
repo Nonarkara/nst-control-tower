@@ -2,7 +2,24 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 
-export default defineConfig({
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+// Public files bypass Vite's asset hashing. Version the large map inputs
+// individually without copying or embedding the geometry in the JS bundle.
+function geometryVersions() {
+  return Object.fromEntries([
+    "buildings.geojson", "buildings-infill.geojson", "waterways.geojson",
+    "roads.geojson", "hii/road-levels.geojson", "terrain-grid.json",
+  ].map(file => {
+    const url = "/geo/nst/" + file;
+    const bytes = readFileSync(path.join(__dirname, "public", url));
+    return [url, createHash("sha256").update(bytes).digest("hex")];
+  }));
+}
+
+export default defineConfig(({ command }) => ({
+  define: { __NST_GEOMETRY__: JSON.stringify(command === "build" ? geometryVersions() : {}) },
   plugins: [react()],
   resolve: {
     alias: {
@@ -32,4 +49,4 @@ export default defineConfig({
     // useLayoutEffect before React initialised) → blank production screen.
     // Rollup's default chunking orders module init correctly; keep it simple.
   },
-});
+}));

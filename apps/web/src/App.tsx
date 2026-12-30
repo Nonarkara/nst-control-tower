@@ -1,5 +1,7 @@
+import { OldTownTools, OLD_TOWN, canRenderMap } from "./components/OldTownTools";
 import { currentRisk, currentRivers } from "./lib/regionalEvidence";
-import { verifiedBank, floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading } from "@nst/shared";
+import { latestDwrReports, isObservationTier, selectFloodGauge, floodSourceCoverage, hasDwrClassification, hasRainReading, hasRiverReading } from "@nst/shared";
+import { geometryRequest } from "./hooks/geometryRequest";
 import { validGeoAsset } from "./lib/geoAsset";
 import { isCurrentObservation } from "@nst/shared";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, memo, type ReactNode } from "react";
@@ -47,6 +49,7 @@ import type {
   DamageHotspotSummary,
 } from "@nst/shared";
 
+import { resourceDemand } from "./hooks/resourceDemand";
 import { useFeed } from "./hooks/useFeed";
 import { buildTrafficSamples, type RoadProps } from "./sim/trafficSim";
 import {
@@ -380,22 +383,24 @@ const GEO_RETRY_DELAYS_MS = [2_000, 8_000, 20_000];
  *  browser thereafter). Retries transient failures with backoff. */
 type AssetStatus = "loading" | "ready" | "unavailable";
 function useGeoJson<T extends { features?: Array<{ properties?: object | null }> }>(path: string | null, onStatus?: (status: AssetStatus) => void) {
-  const [data, setData] = useState<T | null>(null);
+  const [asset, setAsset] = useState<{ path: string; data: T } | null>(null);
   useEffect(() => {
-    if (!path) return;
+    if (!path || asset?.path === path) return;
     onStatus?.("loading");
     const ctrl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const attempt = (n: number) => {
-      fetch(path, { signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(10_000)]) })
+      const { url, cache } = geometryRequest(path, n > 0);
+      fetch(url, { cache, signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(10_000)]) })
         .then((r) => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return r.json();
         })
         .then((j) => {
           if (!validGeoAsset(j, path)) throw new Error("Invalid geographic asset");
-          setData(normalizeProperties(j as T));
+          if (ctrl.signal.aborted) return;
+          setAsset({ path, data: normalizeProperties(j as T) });
           onStatus?.("ready");
         })
         .catch(() => {
@@ -411,10 +416,28 @@ function useGeoJson<T extends { features?: Array<{ properties?: object | null }>
       ctrl.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [path, onStatus]);
-  return data;
+  }, [path, onStatus, asset]);
+  return asset && (!path || path === asset.path) ? asset.data : null;
 }
 
+
+// Mounted by the expanded rail section only. The map shares the UNOSAT poll.
+function FloodHistory() {
+  const historicalRainfall = useFeed<HistoricalRainfallRecord>(`${API_BASE}/api/rainfall/historical`, 24 * 60 * 60_000);
+  const nationalFloodProne = useFeed<NationalFloodProneFeed>(`${API_BASE}/api/flood/national-prone`, 24 * 60 * 60_000);
+  const unosatExposure = useFeed<UnositRecord>(`${API_BASE}/api/flood/unosat-2021`, 7 * 24 * 60 * 60_000);
+  return (
+    <FloodAnalysisPanel
+      rainfall={historicalRainfall.data[0] ?? null}
+      rainfallAge={historicalRainfall.ageMinutes}
+      rainfallFallback={historicalRainfall.fallbackTier}
+      floodProne={nationalFloodProne.data[0] ?? null}
+      unosat={unosatExposure.data[0] ?? null}
+      unosatAge={unosatExposure.ageMinutes}
+      unosatFallback={unosatExposure.fallbackTier}
+    />
+  );
+}
 
 function escapeHtml(s: string): string {
   return s
@@ -446,20 +469,6 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   const buildings = useGeoJson<FeatureCollection<Polygon | MultiPolygon, BuildingProperties>>(
     "/geo/nst/buildings.geojson",
   );
-  // Coarse province elevation grid for the extruded 3D terrain (Khao Luang).
-  const [terrainGrid, setTerrainGrid] = useState<TerrainGrid | null>(null);
-  useEffect(() => {
-    let alive = true;
-    fetch("/geo/nst/terrain-grid.json")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((g: TerrainGrid | null) => { if (alive && g?.cells?.length) setTerrainGrid(g); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
-  const roads = useGeoJson<FeatureCollection<LineString, RoadProps>>("/geo/nst/roads.geojson");
-  const transitStations = useGeoJson<FeatureCollection<Point, StationProps>>("/geo/nst/transit-stations.geojson");
-  // (transit-lines is lazy — see the lens-gated load below)
-
   // Computed once at mount — feeds traffic simulation; no longer interactive
   const [hour] = useState<number>(() => new Date().getHours());
   const [isWeekend] = useState<boolean>(() => {
@@ -469,12 +478,6 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
 
   // Lens + per-layer toggles
   const [lens, setLens] = useState<LensId>("operations");
-  // Transit lines (rail/bus routes) is only used by the MOB lens — defer the
-  // 88 KB fetch on every other lens. Declared after `lens` so the gating
-  // expression can read it.
-  const transitLines = useGeoJson<FeatureCollection<LineString, TransitLineProps>>(
-    lens === "mobility" ? "/geo/nst/transit-lines.geojson" : null,
-  );
   const [mapViewState, setMapViewState] = useState<MapViewState>({ kind: "lens", lensId: "operations" });
   const [enabledLayers, setEnabledLayers] = useState<Set<LayerId>>(
     () => enforceLayerExclusivity(LENSES.find((l) => l.id === "operations")!.layers.filter((id) => layerCanEnable(id))),
@@ -482,6 +485,33 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   type ViewMode = "2D" | "3D";
   const [viewMode, setViewMode] = useState<ViewMode>("2D");
   const is3D = viewMode === "3D";
+  const [oldTown, setOldTown] = useState(false);
+  const [mapSupported] = useState(canRenderMap);
+  const townZoom = useRef<HTMLOutputElement>(null);
+  const pendingTown = useRef(false);
+  const updateScale = useCallback((zoom: number) => {
+    const el = townZoom.current;
+    const label = zoom.toFixed(1).replace(/\.0$/, "");
+    if (el && el.value !== label) el.value = label;
+  }, []);
+  const relief = is3D && enabledLayers.has("terrain-3d");
+  const [terrainGrid, setTerrainGrid] = useState<TerrainGrid | null>(null);
+  useEffect(() => {
+    if (!relief || terrainGrid) return;
+    const controller = new AbortController();
+    const { url, cache } = geometryRequest("/geo/nst/terrain-grid.json", false);
+    fetch(url, { cache, signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((g: TerrainGrid | null) => { if (!controller.signal.aborted && g?.cells?.length) setTerrainGrid(g); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [relief, terrainGrid]);
+  const transitStations = useGeoJson<FeatureCollection<Point, StationProps>>(
+    enabledLayers.has("transit-stations") ? "/geo/nst/transit-stations.geojson" : null,
+  );
+  const transitLines = useGeoJson<FeatureCollection<LineString, TransitLineProps>>(
+    enabledLayers.has("transit-lines") ? "/geo/nst/transit-lines.geojson" : null,
+  );
   const terrainOn = enabledLayers.has("satellite-terrain");
   const basemap: Basemap = terrainOn ? "terrain" : enabledLayers.has("satellite-esri") ? "aerial"
     : SATELLITE_BASE_LAYERS.some(id => (id !== "terrain-3d" || is3D) && enabledLayers.has(id)) ? "other" : "streets";
@@ -607,6 +637,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     const bearing = vs.bearing as number;
     // Free: keep the live-camera mirror current for synchronous readers.
     viewStateRef.current = { longitude, latitude, zoom, pitch, bearing };
+    updateScale(zoom);
     if (rafScheduledRef.current) return;
     rafScheduledRef.current = true;
     requestAnimationFrame(() => {
@@ -638,12 +669,15 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     // mirror to the commanded target here — otherwise chained commands (e.g.
     // three +zoom clicks) would all read the same frozen starting camera.
     viewStateRef.current = next;
+    updateScale(next.zoom);
+    if (prefersReducedMotion()) patch = { ...patch, transitionDuration: 0 };
     // Dev/E2E-only: expose the commanded camera so a Playwright regression test
     // can assert repeated flights (zoom buttons, re-centering) actually advance.
     // Enabled in production-mode browser tests only with VITE_E2E=1; deployment leaves it unset.
     if (import.meta.env.DEV || import.meta.env.VITE_E2E === "1") (window as unknown as { __mapCam?: typeof next }).__mapCam = next;
     cmdSeqRef.current += 1;
     const duration = patch.transitionDuration ?? 0;
+    if (!duration) setObserved({ zoomBucket: bucketOf(next.zoom), bearing: next.bearing });
     setInitialViewState({
       ...next,
       transitionDuration: duration,
@@ -801,7 +835,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   const { presence, request: requestDevice, clear: clearDevice } = useDevicePresence();
   const firstFixFlown = useRef(false);
   useEffect(() => {
-    if (!firstFixFlown.current && presence.lng != null && presence.lat != null && presence.insideArea) {
+    if (location.hash !== "#old-town" && !firstFixFlown.current && presence.lng != null && presence.lat != null && presence.insideArea) {
       flyTo(presence.lng, presence.lat, 17);
       firstFixFlown.current = true;
     }
@@ -819,6 +853,11 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     // FlyTo would steal the first drag.
     if (!viewModeBooted.current) {
       viewModeBooted.current = true;
+      return;
+    }
+    if (pendingTown.current) {
+      pendingTown.current = false;
+      flyCamera(OLD_TOWN);
       return;
     }
     const temple = templeFocusRequested.current;
@@ -1261,7 +1300,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   // Latest layer feedback (counts + feed health), read by onToggleLayer without
   // making the callback depend on every feed poll. Assigned during render below.
   const layerFeedbackRef = useRef<{
-    counts: Record<string, number>;
+    counts: Partial<Record<LayerId, number>>;
     statuses: Partial<Record<LayerId, LayerStatus>>;
     enabled: Set<LayerId>;
   }>({ counts: {}, statuses: {}, enabled: new Set() });
@@ -1293,6 +1332,8 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
         showToast(`${label} — switched off ${names} (one overlay at a time keeps the map readable)`);
       } else if (status?.tier === "unavailable") {
         showToast(`${label} — no live data (${status.note ?? "needs API key"})`);
+      } else if (status?.tier === "loading") {
+        showToast(`${label} — loading…`);
       } else if (count === 0) {
         showToast(`${label} — no features to show right now`);
       }
@@ -1312,12 +1353,19 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   }, []);
 
   // Feeds
+  const briefVisible = demoStep == null && !cctvCommandOpen && (!isMobile || mobilePanel === "brief");
+  const toolsVisible = demoStep == null && !cctvCommandOpen && (isMobile ? mobilePanel === "layers" : mapToolsOpen);
+  const demand = resourceDemand(lens, enabledLayers, briefVisible, toolsVisible);
+  const roads = useGeoJson<FeatureCollection<LineString, RoadProps>>(
+    enabledLayers.has("road-network") || enabledLayers.has("traffic-heatmap") || demand.left("municipal-ops")
+      ? "/geo/nst/roads.geojson" : null,
+  );
   const cityReports = useFeed<IncidentFeature>(`${API_BASE}/api/incidents/city-reports`, 5 * 60_000);
   const iticEvents = useFeed<IncidentFeature>(`${API_BASE}/api/incidents/itic`, 3 * 60_000);
   const news = useFeed<IntelligenceItem>(`${API_BASE}/api/news`, 3 * 60_000);
   const weather = useFeed<WeatherSnapshot>(`${API_BASE}/api/weather`, 30 * 60_000);
-  const airQuality = useFeed<AirQualityPoint>(`${API_BASE}/api/air-quality`, 15 * 60_000);
-  const air4thai = useFeed<AirQualityPoint>(`${API_BASE}/api/air-quality/air4thai`, 30 * 60_000);
+  const airQuality = useFeed<AirQualityPoint>(demand.air ? `${API_BASE}/api/air-quality` : "", 15 * 60_000);
+  const air4thai = useFeed<AirQualityPoint>(demand.airStations ? `${API_BASE}/api/air-quality/air4thai` : "", 30 * 60_000);
   const cctv = useFeed<CctvCamera>(`${API_BASE}/api/cctv`, 10 * 60_000);
   // CCTV water-gauge watch — reads WL-camera stills on water lenses and posts
   // `water-rising` cv-events where telemetry doesn't reach.
@@ -1401,46 +1449,46 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     setCctvCommandOpen(true);
   }, [cctvCommandOpen, cctv.data, flyCamera, prefersReducedMotion, closeCctvCommandCenter]);
   const aqiTrend = useFeed<AqiTrend>(`${API_BASE}/api/air-quality/trend`, 15 * 60_000);
-  const trends = useFeed<TrendsSnapshot>(`${API_BASE}/api/trends`, 15 * 60_000);
-  const executive = useFeed<ExecutiveSnapshot>(`${API_BASE}/api/executive`, 15 * 60_000);
-  const markets = useFeed<MarketSnapshot>(`${API_BASE}/api/markets`, 10 * 60_000);
+  const trends = useFeed<TrendsSnapshot>(demand.right("right-trends") ? `${API_BASE}/api/trends` : "", 15 * 60_000);
+  const executive = useFeed<ExecutiveSnapshot>(demand.executive ? `${API_BASE}/api/executive` : "", 15 * 60_000);
+  const markets = useFeed<MarketSnapshot>(demand.executive ? `${API_BASE}/api/markets` : "", 10 * 60_000);
   const precip = useFeed<PrecipNowcast>(`${API_BASE}/api/precip-nowcast`, 5 * 60_000);
-  const precipZones = useFeed<ZonePrecipNowcast>(`${API_BASE}/api/precip-nowcast/zones`, 5 * 60_000);
+  const precipZones = useFeed<ZonePrecipNowcast>(demand.left("upstream-watershed") ? `${API_BASE}/api/precip-nowcast/zones` : "", 5 * 60_000);
   // FLOOD COMMAND scenario + WRF-ROMS model outlook (runs land twice a day).
   const [scenarioLevel, setScenarioLevel] = useState<number | null>(null);
   const [wrfDay, setWrfDay] = useState<1 | 2 | 3>(1);
-  const wrfOutlook = useFeed<WrfRainDay>(`${API_BASE}/api/wrf/rain-outlook`, 30 * 60_000);
-  const wrfGrid = useFeed<WrfRainGrid>(`${API_BASE}/api/wrf/rain-grid?day=${wrfDay}`, 30 * 60_000);
+  const [opsOpen, setOpsOpen] = useState(false);
+  const wrfOutlook = useFeed<WrfRainDay>(opsOpen || demand.left("flood-command") ? `${API_BASE}/api/wrf/rain-outlook` : "", 30 * 60_000);
+  const wrfGrid = useFeed<WrfRainGrid>(enabledLayers.has("wrf-rain-grid") ? `${API_BASE}/api/wrf/rain-grid?day=${wrfDay}` : "", 30 * 60_000);
   // Basin water-balance ledger (inflow vs. conveyance + reservoir headroom).
   const waterBalance = useFeed<BasinWaterBalance>(`${API_BASE}/api/water/balance`, 10 * 60_000);
-  const [opsOpen, setOpsOpen] = useState(false);
   // Mirror for the (dependency-free) tooltip callback.
   const scenarioLevelRef = useRef<number | null>(null);
   scenarioLevelRef.current = scenarioLevel;
-  const datago = useFeed<DatagoPoint>(`${API_BASE}/api/datago/points`, 30 * 60_000);
-  const facebook = useFeed<FacebookPost>(`${API_BASE}/api/social/facebook`, 10 * 60_000);
-  const reservoirs = useFeed<ReservoirStatus>(`${API_BASE}/api/datago/reservoirs`, 60 * 60_000);
-  const provincialKPIs = useFeed<ProvincialKPIsType>(`${API_BASE}/api/datago/provincial-kpis`, 6 * 60 * 60_000);
-  const tourismVisitors = useFeed<TourismFeedRecord>(`${API_BASE}/api/tourism-visitors`, 30 * 24 * 60 * 60_000);
+  const datago = useFeed<DatagoPoint>(enabledLayers.has("datago-points") ? `${API_BASE}/api/datago/points` : "", 30 * 60_000);
+  const facebook = useFeed<FacebookPost>(demand.right("right-news") ? `${API_BASE}/api/social/facebook` : "", 10 * 60_000);
+  const reservoirs = useFeed<ReservoirStatus>(demand.reservoirs ? `${API_BASE}/api/datago/reservoirs` : "", 60 * 60_000);
+  const provincialKPIs = useFeed<ProvincialKPIsType>(demand.left("provincial-kpis") ? `${API_BASE}/api/datago/provincial-kpis` : "", 6 * 60 * 60_000);
+  const tourismVisitors = useFeed<TourismFeedRecord>(demand.left("tourism-visitors") ? `${API_BASE}/api/tourism-visitors` : "", 30 * 24 * 60 * 60_000);
   // Static crawl snapshot (see localCatalog.ts) — daily poll is plenty.
-  const localCatalog = useFeed<LocalCatalogEntry>(`${API_BASE}/api/datago/local-catalog`, 24 * 60 * 60_000);
-  const gistdaPois = useFeed<GistdaPoi>(`${API_BASE}/api/gistda/poi`, 60 * 60_000);
-  const gistdaSolar = useFeed<GistdaSolarBuilding>(`${API_BASE}/api/gistda/solar`, 6 * 60 * 60_000);
-  const gistdaLandUse = useFeed<GistdaLandUse>(`${API_BASE}/api/gistda/landuse`, 60 * 60_000);
-  const nasaEarth = useFeed<NasaEarthReadings>(`${API_BASE}/api/nasa/earth-readings`, 6 * 60 * 60_000);
+  const localCatalog = useFeed<LocalCatalogEntry>(demand.left("local-catalog") ? `${API_BASE}/api/datago/local-catalog` : "", 24 * 60 * 60_000);
+  const gistdaPois = useFeed<GistdaPoi>(demand.pois ? `${API_BASE}/api/gistda/poi` : "", 60 * 60_000);
+  const gistdaSolar = useFeed<GistdaSolarBuilding>(demand.solar ? `${API_BASE}/api/gistda/solar` : "", 6 * 60 * 60_000);
+  const gistdaLandUse = useFeed<GistdaLandUse>(demand.landUse ? `${API_BASE}/api/gistda/landuse` : "", 60 * 60_000);
+  const nasaEarth = useFeed<NasaEarthReadings>(demand.nasa ? `${API_BASE}/api/nasa/earth-readings` : "", 6 * 60 * 60_000);
   // Shuttle and academic calendar not available in this deployment
   const shuttle = { data: [] as ShuttleVehicle[], fallbackTier: "unavailable" as const, ageMinutes: 0 };
   const academic = { data: [] as AcademicSnapshot[] };
 
   // Maritime infrastructure (static OSM GeoJSON)
   const maritimePorts = useGeoJson<FeatureCollection<Polygon | MultiPolygon | LineString, Record<string, unknown>>>(
-    "/geo/nst/ports.geojson",
+    enabledLayers.has("port-infrastructure") ? "/geo/nst/ports.geojson" : null,
   );
   const maritimeFerries = useGeoJson<FeatureCollection<Point, Record<string, unknown>>>(
-    "/geo/nst/ferries.geojson",
+    enabledLayers.has("ferry-terminals") ? "/geo/nst/ferries.geojson" : null,
   );
   const maritimeNavAids = useGeoJson<FeatureCollection<Point, Record<string, unknown>>>(
-    "/geo/nst/nav-aids.geojson",
+    enabledLayers.has("navigation-aids") ? "/geo/nst/nav-aids.geojson" : null,
   );
   const maritime = { ports: maritimePorts, ferries: maritimeFerries, navAids: maritimeNavAids };
 
@@ -1491,7 +1539,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
 
   // Civic POIs + waterways — Yala municipal OSM extract.
   const civicPoints = useGeoJson<FeatureCollection<Point, Record<string, unknown>>>(
-    "/geo/nst/civic-pois.geojson",
+    enabledLayers.has("civic-points") ? "/geo/nst/civic-pois.geojson" : null,
   );
   // Waterways is the second-largest static asset (~1.9 MB after slimming).
   // Fetch it when a layer that draws from it is on — not by lens name, which
@@ -1508,33 +1556,33 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     waterwaysPath,
   );
   const fisheries = useGeoJson<FeatureCollection<Polygon | MultiPolygon, Record<string, unknown>>>(
-    "/geo/nst/fisheries.geojson",
+    demand.earth || enabledLayers.has("fisheries") ? "/geo/nst/fisheries.geojson" : null,
   );
   const heritage = useGeoJson<FeatureCollection<Point | Polygon | MultiPolygon, HeritageFeatureProps>>(
     "/geo/nst/heritage.geojson",
   );
   const floodRisk = useGeoJson<FeatureCollection<Polygon | MultiPolygon, Record<string, unknown>>>(
-    "/geo/nst/flood-risk.geojson",
+    demand.earth || demand.left("flood-brief") || enabledLayers.has("flood-risk-zones") ? "/geo/nst/flood-risk.geojson" : null,
   );
 
   // ── Yala-specific static GeoJSON ──────────────────────────────────────────
   const ringRoads = useGeoJson<FeatureCollection<LineString, Record<string, unknown>>>(
-    "/geo/nst/ring-roads.geojson",
+    enabledLayers.has("ring-roads") ? "/geo/nst/ring-roads.geojson" : null,
   );
   const riverBuffer = useGeoJson<FeatureCollection<Polygon | MultiPolygon, Record<string, unknown>>>(
-    "/geo/nst/river-buffer.geojson",
+    enabledLayers.has("river-buffer") ? "/geo/nst/river-buffer.geojson" : null,
   );
   // AlphaEarth EO layers — may be absent in some deployments; fail gracefully.
   const alphaLandcover = useGeoJson<FeatureCollection<Polygon | MultiPolygon, Record<string, unknown>>>(
-    "/geo/nst/alphaearth/landcover.geojson",
+    enabledLayers.has("alphaearth-landcover") ? "/geo/nst/alphaearth/landcover.geojson" : null,
   );
   const alphaFloodProne = useGeoJson<FeatureCollection<Polygon | MultiPolygon, Record<string, unknown>>>(
-    "/geo/nst/alphaearth/floodprone.geojson",
+    enabledLayers.has("alphaearth-floodprone") ? "/geo/nst/alphaearth/floodprone.geojson" : null,
   );
   // HII 2025 MMS survey — flood marks + street elevations (m MSL); built by
   // apps/web/scripts/build_hii_geo.py from the HII open-data shapefiles.
   const floodMarks = useGeoJson<FeatureCollection<Point, FloodMarkProps>>(
-    "/geo/nst/hii/flood-marks.geojson",
+    scenarioLevel != null || demand.left("flood-command") || enabledLayers.has("flood-marks") ? "/geo/nst/hii/flood-marks.geojson" : null,
   );
   // 2.1 MB — the heaviest single asset. Lazy: fetched the first time the
   // street layer is enabled (FLOOD lens) or a scenario is activated, then
@@ -1616,7 +1664,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   // ── Yala live feeds (API; render nothing if the endpoint 404s) ────────────
   // Deep South conflict feed retained as a no-op (NST is not an insurgency
   // province); the layer stays in the union but receives no data.
-  const conflictIncidents = useFeed<ConflictIncident>(`${API_BASE}/api/security/incidents`, 30 * 60_000);
+  const conflictIncidents = useFeed<ConflictIncident>(enabledLayers.has("conflict-incidents") ? `${API_BASE}/api/security/incidents` : "", 30 * 60_000);
   const floodGauges = useFeed<FloodGauge>(`${API_BASE}/api/flood/gauges`, 15 * 60_000);
   const damStatus = useFeed<DamStatus>(`${API_BASE}/api/flood/dam`, 30 * 60_000);
   const waterGaugesFeed = useFeed<WaterGauge>(`${API_BASE}/api/water/gauges`, 60_000, 25_000);
@@ -1625,16 +1673,19 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   // Recheck observation clocks even if a failed poll retains the same array.
   const [observationNow, setObservationNow] = useState(Date.now);
   useEffect(() => {
-    const id = setInterval(() => setObservationNow(Date.now()), 60_000);
+    const id = setInterval(() => setObservationNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
-  const currentGauges = useMemo(() => waterGaugesFeed.fallbackTier === "scenario" ? [] : waterGaugesFeed.data.filter(g => isCurrentObservation(g.observedAt, observationNow)).map(verifiedBank), [waterGaugesFeed.data, waterGaugesFeed.fallbackTier, observationNow]);
-  const currentRain = useMemo(() => waterRainFeed.fallbackTier === "scenario" ? [] : waterRainFeed.data.filter(r => isCurrentObservation(r.observedAt, observationNow)), [waterRainFeed.data, waterRainFeed.fallbackTier, observationNow]);
+  const gaugeDecision = useMemo(() => selectFloodGauge(waterGaugesFeed.data, waterGaugesFeed.fallbackTier, observationNow),
+    [waterGaugesFeed.data, waterGaugesFeed.fallbackTier, observationNow]);
+  const currentGauges = gaugeDecision.current;
+  const currentRain = useMemo(() => !isObservationTier(waterRainFeed.fallbackTier) ? [] : waterRainFeed.data.filter(r => hasRainReading(r) && isCurrentObservation(r.observedAt, observationNow)), [waterRainFeed.data, waterRainFeed.fallbackTier, observationNow]);
   const waterGauges = { ...waterGaugesFeed, data: currentGauges };
   const waterRain = { ...waterRainFeed, data: currentRain };
   // Stale EWS remains on the map as historical evidence, never in current analysis.
-  const ewsCurrent = useMemo(() => ewsStations.fallbackTier === "scenario" ? [] : ewsStations.data.filter(st => !st.stale && isCurrentObservation(st.observedAt, observationNow)), [ewsStations.data, ewsStations.fallbackTier, observationNow]);
-  const ewsMap = useMemo(() => ewsStations.data.map(st => ({...st, stale: st.stale || !isCurrentObservation(st.observedAt, observationNow)})), [ewsStations.data, observationNow]);
+  const dwrReports = useMemo(() => latestDwrReports(ewsStations.data, observationNow), [ewsStations.data, observationNow]);
+  const ewsCurrent = useMemo(() => ewsStations.fallbackTier !== "live" ? [] : dwrReports.filter(st => !st.stale && isCurrentObservation(st.observedAt, observationNow)), [dwrReports, ewsStations.fallbackTier, observationNow]);
+  const ewsMap = useMemo(() => dwrReports.map(st => ({...st, stale: ewsStations.fallbackTier !== "live" || st.stale || !isCurrentObservation(st.observedAt, observationNow)})), [dwrReports, ewsStations.fallbackTier, observationNow]);
   const modelBasins = useMemo(() => {
     const fetchedAge = (observationNow - Date.parse(waterBalance.loadedAt ?? "")) / 60_000;
     if (!["live", "scenario"].includes(waterBalance.fallbackTier) || waterBalance.ageMinutes > 10 || !Number.isFinite(fetchedAge) || fetchedAge < -5 || fetchedAge > 10) return [];
@@ -1653,11 +1704,11 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   const { locale } = useLocale();
   const waterCameras = useMemo(() => cctv.data.filter(camera => camera.category === "water"), [cctv.data]);
   const stationReading = useMemo(() => buildSituationHeadline({
-    gauges: currentGauges, basins: currentBasins, cameras: waterCameras,
+    gauges: gaugeDecision.gauge ? [gaugeDecision.gauge] : [], now: observationNow, basins: currentBasins, cameras: waterCameras,
     ageMinutes: currentGauges.length ? waterGaugesFeed.ageMinutes : null,
     tier: waterGaugesFeed.fallbackTier, lang: locale === "th" ? "th" : "en",
-  }), [currentGauges, currentBasins, waterCameras, waterGaugesFeed.ageMinutes, waterGaugesFeed.fallbackTier, locale]);
-  const selectedGauge = stationReading.gauge;
+  }), [gaugeDecision, currentGauges, observationNow, currentBasins, waterCameras, waterGaugesFeed.ageMinutes, waterGaugesFeed.fallbackTier, locale]);
+  const selectedGauge = gaugeDecision.gauge;
 
   const locateGauge = (gauge: WaterGauge) => {
     setEnabledLayers(previous => previous.has("water-gauges") ? previous : new Set([...previous, "water-gauges"]));
@@ -1690,7 +1741,60 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     setMobilePanel("brief");
     requestAnimationFrame(() => document.getElementById("gauge-brief")?.focus());
   };
+  const closeTown = useCallback(() => {
+    setOldTown(false);
+    if (location.hash === "#old-town") window.history.replaceState(null, "", location.pathname + location.search);
+  }, []);
+  const returnToCity = () => {
+    closeTown();
+    setSelectedBuilding(null);
+    setViewMode("2D");
+    setEnabledLayers(new Set(LENSES.find(l => l.id === lens)!.layers.filter(id => layerCanEnable(id))));
+    flyCamera({ ...NST.defaultView, pitch: 0, bearing: 0 });
+    document.getElementById("city-map")?.focus();
+  };
+  const framedRef = useRef(false);
+  const openTown = useCallback(() => {
+    setMobilePanel("map");
+    if (!mapSupported) return;
+    // Deep links can run before a first pointer event or a late gauge response.
+    framedRef.current = true;
+    setDemoPlaying(false);
+    setDemoStep(null);
+    demoRestore.current = null;
+    setSelectedBuilding(null);
+    setOldTown(true);
+    setEnabledLayers(previous => new Set<LayerId>([
+      ...[...previous].filter(id => !SATELLITE_BASE_LAYERS.includes(id)), "municipality-buildings", "mahatat-3d"
+    ]));
+    if (is3D) flyCamera(OLD_TOWN);
+    else {
+      pendingTown.current = true;
+      setViewMode("3D");
+    }
+    const url = new URL(location.href);
+    url.searchParams.delete("demo");
+    url.hash = "old-town";
+    history.replaceState(null, "", url);
+    requestAnimationFrame(() => document.getElementById("city-map")?.focus());
+  }, [is3D, flyCamera, mapSupported]);
+  const initialTown = useRef(true);
+  useEffect(() => {
+    const followLink = () => {
+      if (location.hash === "#old-town") openTown();
+      else closeTown();
+    };
+    if (initialTown.current && location.hash === "#old-town") openTown();
+    initialTown.current = false;
+    window.addEventListener("nst:old-town", openTown);
+    window.addEventListener("hashchange", followLink);
+    return () => {
+      window.removeEventListener("nst:old-town", openTown);
+      window.removeEventListener("hashchange", followLink);
+    };
+  }, [openTown, closeTown]);
   const focusTemple = () => {
+    closeTown();
     if (demoStep != null) {
       setDemoPlaying(false);
       setDemoStep(null);
@@ -1725,7 +1829,6 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   // First open: frame the city AND its worst gauge, once, so the first map a
   // mayor sees shows the water that matters. A user who has already touched
   // the map (or asked for a view) is never overridden.
-  const framedRef = useRef(false);
   const mapTouchedRef = useRef(false);
   useEffect(() => {
     const touched = () => { mapTouchedRef.current = true; };
@@ -1773,22 +1876,20 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   const evacSummary = useMemo(() => summarizeEvacuation(evacRows), [evacRows]);
   const ridReservoirs = useFeed<RidReservoir>(`${API_BASE}/api/water/reservoirs-rid`, 60 * 60_000);
   // GISTDA water-level posts (static reference, 2021 upload) — daily is plenty.
-  const levelPosts = useFeed<GistdaLevelPost>(`${API_BASE}/api/gistda/level-posts`, 24 * 60 * 60_000);
+  const levelPosts = useFeed<GistdaLevelPost>(demand.levelPosts ? `${API_BASE}/api/gistda/level-posts` : "", 24 * 60 * 60_000);
   // GISTDA SAR flood footprint (Nov 2025 event, static) — daily.
-  const floodExtent = useFeed<GistdaFloodExtentTambon>(`${API_BASE}/api/gistda/flood-extent`, 24 * 60 * 60_000);
-  const nationalWaterways = useFeed<WaterwayFeature>(`${API_BASE}/api/water/national-waterways`, 7 * 24 * 60 * 60_000);
-  const nationalFloodProne = useFeed<NationalFloodProneFeed>(`${API_BASE}/api/flood/national-prone`, 24 * 60 * 60_000);
+  const floodExtent = useFeed<GistdaFloodExtentTambon>(enabledLayers.has("flood-extent-2025") ? `${API_BASE}/api/gistda/flood-extent` : "", 24 * 60 * 60_000);
+  const nationalWaterways = useFeed<WaterwayFeature>(enabledLayers.has("national-waterways") ? `${API_BASE}/api/water/national-waterways` : "", 7 * 24 * 60 * 60_000);
   // NOTE: keep this under ~24.8 days (setInterval's 32-bit-ms ceiling — see
   // useFeed's MAX_SAFE_INTERVAL_MS clamp) even though this is static 2021 data.
-  const unosatExposure = useFeed<UnositRecord>(`${API_BASE}/api/flood/unosat-2021`, 7 * 24 * 60 * 60_000);
-  const historicalRainfall = useFeed<HistoricalRainfallRecord>(`${API_BASE}/api/rainfall/historical`, 24 * 60 * 60_000);
+  const unosatExposure = useFeed<UnositRecord>(enabledLayers.has("unosat-2021-exposure") ? `${API_BASE}/api/flood/unosat-2021` : "", 7 * 24 * 60 * 60_000);
   const southernRisk = useFeed<SouthernFloodRiskFeed>(`${API_BASE}/api/flood/south/risk`, 2 * 60_000, 25_000, 15 * 60_000);
   const southernRivers = useFeed<SouthernRiverCascadeFeed>(`${API_BASE}/api/flood/south/rivers`, 10 * 60_000, 25_000, 30 * 60_000);
   const regionalRisk = currentRisk(southernRisk, Date.now());
   const currentCascade = currentRivers(southernRivers, Date.now());
-  const floodRiskVillages = useFeed<FloodRiskVillage>(`${API_BASE}/api/flood-risk-villages`, 24 * 60 * 60_000);
-  const damageHotspots = useFeed<DamageHotspotSummary>(`${API_BASE}/api/damage-hotspots`, 7 * 24 * 60 * 60_000);
-  const flights = useFeed<FlightFids>(`${API_BASE}/api/flights`, 90 * 60_000);
+  const floodRiskVillages = useFeed<FloodRiskVillage>(demand.left("flood-risk-villages") ? `${API_BASE}/api/flood-risk-villages` : "", 24 * 60 * 60_000);
+  const damageHotspots = useFeed<DamageHotspotSummary>(demand.left("damage-hotspots") ? `${API_BASE}/api/damage-hotspots` : "", 7 * 24 * 60 * 60_000);
+  const flights = useFeed<FlightFids>(demand.left("flights-panel") ? `${API_BASE}/api/flights` : "", 90 * 60_000);
 
   const worldWeather = useWorldWeather();
   const hostWeather = useMemo(() => {
@@ -2382,7 +2483,8 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     thaDeeFlow, levelPosts.data, floodExtent.data, evacRows,
     watershedSummaries,
     currentBasins,
-    floodMarks, wrfGrid.data,
+    floodMarks, wrfGrid.data, nationalWaterways.data, unosatExposure.data,
+    namedCanals, regionalRivers, historicalFloods, cityPois, provincialRoads,
     presence.lng, presence.lat, presence.accuracyM,
     tile3d.layer, gpuHeatmapOk, terrainGrid,
     googleSatSession, googleTrafficSession,
@@ -2467,23 +2569,23 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
   // Feature counts — passed to LayerPalette so every toggle shows a number,
   // making it immediately obvious whether the layer has data or not.
   const layerCounts = useMemo(() => ({
-    "municipality-boundary-line": campus?.features.length ?? 0,
-    "municipality-boundary-fill": campus?.features.length ?? 0,
-    "municipality-boundary":      campus?.features.length ?? 0,
-    "municipality-buildings": cityBuildings?.features.length ?? 0,
-    "building-roofs":         cityBuildings?.features.length ?? 0,
+    "municipality-boundary-line": campus?.features.length,
+    "municipality-boundary-fill": campus?.features.length,
+    "municipality-boundary":      campus?.features.length,
+    "municipality-buildings": cityBuildings?.features.length,
+    "building-roofs":         cityBuildings?.features.length,
     "heritage-old-town":      heritage?.features.filter((f) => f.properties.kind === "old-town-district").length ?? 0,
     "heritage-temple-spires": heritage?.features.filter((f) => f.properties.kind !== "old-town-district").length ?? 0,
-    "road-network":           roads?.features.length ?? 0,
-    "transit-stations":       transitStations?.features.length ?? 0,
-    "transit-lines":          transitLines?.features.length ?? 0,
-    "civic-points":           civicPoints?.features.length ?? 0,
-    "waterways":              waterways?.features.length ?? 0,
-    "fisheries":              fisheries?.features.length ?? 0,
-    "flood-risk-zones":       floodRisk?.features.length ?? 0,
-    "port-infrastructure":    maritimePorts?.features.length ?? 0,
-    "ferry-terminals":        maritimeFerries?.features.length ?? 0,
-    "navigation-aids":        maritimeNavAids?.features.length ?? 0,
+    "road-network":           roads?.features.length,
+    "transit-stations":       transitStations?.features.length,
+    "transit-lines":          transitLines?.features.length,
+    "civic-points":           civicPoints?.features.length,
+    "waterways":              waterways?.features.length,
+    "fisheries":              fisheries?.features.length,
+    "flood-risk-zones":       floodRisk?.features.length,
+    "port-infrastructure":    maritimePorts?.features.length,
+    "ferry-terminals":        maritimeFerries?.features.length,
+    "navigation-aids":        maritimeNavAids?.features.length,
     "cctv-cameras":           cctv.data.length,
     "cctv-water-level":       cctv.data.filter((c) => c.category === "water").length,
     "level-posts":            levelPosts.data.length,
@@ -2500,25 +2602,25 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     "gistda-solar":           gistdaSolar.data.length,
     "gistda-landuse":         gistdaLandUse.data.length,
     "news-pins":              news.data.filter((n) => n.lat != null).length,
-    "ring-roads":             ringRoads?.features.length ?? 0,
-    "river-buffer":           riverBuffer?.features.length ?? 0,
-    "alphaearth-landcover":   alphaLandcover?.features.length ?? 0,
-    "alphaearth-floodprone":  alphaFloodProne?.features.length ?? 0,
+    "ring-roads":             ringRoads?.features.length,
+    "river-buffer":           riverBuffer?.features.length,
+    "alphaearth-landcover":   alphaLandcover?.features.length,
+    "alphaearth-floodprone":  alphaFloodProne?.features.length,
     "conflict-incidents":     conflictIncidents.data.length,
     "security-news":          news.data.filter((n) => n.lat != null && n.tags.includes("SEC")).length,
     "flood-gauges":           floodGauges.data.length,
     "dam-status":             damStatus.data.length,
     "watershed-nodes":        waterGauges.data.length > 0 ? 4 : 0,
-    "flood-marks":            floodMarks?.features.length ?? 0,
-    "street-flood-sim":       roadLevels?.features.length ?? 0,
-  } as Record<string, number>), [
+    "flood-marks":            floodMarks?.features.length,
+    "street-flood-sim":       roadLevels?.features.length,
+  } satisfies Partial<Record<LayerId, number>>), [
     campus, buildings, cityBuildings, roads, transitStations, transitLines, civicPoints, waterways,
     fisheries, floodRisk, heritage, maritimePorts, maritimeFerries, maritimeNavAids,
     cctv.data, iticEvents.data, cityReports.data, datago.data,
     air4thai.data, airQuality.data, gistdaPois.data, gistdaSolar.data, gistdaLandUse.data, news.data,
     ringRoads, riverBuffer, alphaLandcover, alphaFloodProne,
     conflictIncidents.data, floodGauges.data, damStatus.data, waterGauges.data,
-    floodMarks, roadLevels,
+    floodMarks, roadLevels, levelPosts.data, floodExtent.data, evacRows,
   ]);
 
   // Feed health per map layer — drives the "needs key" pill in the palette and
@@ -2560,7 +2662,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     conflictIncidents.fallbackTier, conflictIncidents.note,
     floodGauges.fallbackTier, floodGauges.note, damStatus.fallbackTier, damStatus.note,
     waterGauges.fallbackTier, waterGauges.note,
-    wrfGrid.fallbackTier, wrfGrid.note,
+    wrfGrid.fallbackTier, wrfGrid.note, levelPosts.fallbackTier, levelPosts.note, floodExtent.fallbackTier, floodExtent.note,
   ]);
 
   // Keep the toggle handler's view of feedback fresh without re-creating it.
@@ -2585,17 +2687,17 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
     { label: "CR", tier: cityReports.fallbackTier, ageMinutes: cityReports.ageMinutes },
     { label: "iTIC", tier: iticEvents.fallbackTier, ageMinutes: iticEvents.ageMinutes },
     { label: "CCTV", tier: cctv.fallbackTier, ageMinutes: cctv.ageMinutes },
-    { label: "DATA", tier: datago.fallbackTier, ageMinutes: datago.ageMinutes },
+    ...(enabledLayers.has("datago-points") ? [{ label: "DATA", tier: datago.fallbackTier, ageMinutes: datago.ageMinutes }] : []),
     { label: "AQ", tier: aqiTrend.fallbackTier, ageMinutes: aqiTrend.ageMinutes },
     { label: "WX", tier: weather.fallbackTier, ageMinutes: weather.ageMinutes },
-    { label: "EX", tier: executive.fallbackTier, ageMinutes: executive.ageMinutes },
-    { label: "MK", tier: markets.fallbackTier, ageMinutes: markets.ageMinutes },
-  ], [news.fallbackTier, news.ageMinutes, cityReports.fallbackTier, cityReports.ageMinutes, iticEvents.fallbackTier, iticEvents.ageMinutes, cctv.fallbackTier, cctv.ageMinutes, datago.fallbackTier, datago.ageMinutes, aqiTrend.fallbackTier, aqiTrend.ageMinutes, weather.fallbackTier, weather.ageMinutes, executive.fallbackTier, executive.ageMinutes, markets.fallbackTier, markets.ageMinutes]);
+    ...(demand.executive ? [{ label: "EX", tier: executive.fallbackTier, ageMinutes: executive.ageMinutes }] : []),
+    ...(demand.executive ? [{ label: "MK", tier: markets.fallbackTier, ageMinutes: markets.ageMinutes }] : []),
+  ], [enabledLayers, demand.executive, news.fallbackTier, news.ageMinutes, cityReports.fallbackTier, cityReports.ageMinutes, iticEvents.fallbackTier, iticEvents.ageMinutes, cctv.fallbackTier, cctv.ageMinutes, datago.fallbackTier, datago.ageMinutes, aqiTrend.fallbackTier, aqiTrend.ageMinutes, weather.fallbackTier, weather.ageMinutes, executive.fallbackTier, executive.ageMinutes, markets.fallbackTier, markets.ageMinutes]);
 
   const floodSources = {
     river: floodSourceCoverage(waterGaugesFeed.data, hasRiverReading, waterGaugesFeed.fallbackTier, waterGaugesFeed.excludedStationCount, waterGaugesFeed.note ?? waterGaugesFeed.error ?? undefined),
     rain: floodSourceCoverage(waterRainFeed.data, hasRainReading, waterRainFeed.fallbackTier, waterRainFeed.excludedStationCount, waterRainFeed.note ?? waterRainFeed.error ?? undefined),
-    official: floodSourceCoverage(ewsStations.data, hasDwrClassification, ewsStations.fallbackTier, ewsStations.excludedStationCount, ewsStations.note ?? ewsStations.error ?? undefined),
+    official: floodSourceCoverage(dwrReports, row => !row.stale && hasDwrClassification(row), ewsStations.fallbackTier, ewsStations.excludedStationCount, ewsStations.note ?? ewsStations.error ?? undefined),
   };
 
   const mapController = useMemo(
@@ -2643,7 +2745,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
           Offline — feeds are stale until the connection returns
         </div>
       )}
-      <MemoTopBar feeds={feedHealth} floodSources={floodSources}
+      <MemoTopBar observationNow={observationNow} feeds={feedHealth} floodSources={floodSources} decision={gaugeDecision} gaugeSource={waterGaugesFeed.source}
         onOpenCatalog={useCallback(() => setCatalogOpen(true), [])}
         catalogCount={ALL_LAYERS.length}
         viewMode={viewMode}
@@ -2687,7 +2789,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
       {!systemHealth && systemHealthError && (
         <div className="system-banner banner-down">
           <span className="mono">
-            API HOST UNREACHABLE — {API_BASE.replace(/^https?:\/\//, "")} · {systemHealthError}
+            {locale === "th" ? "ตรวจสอบสถานะระบบไม่ได้ · ดูแหล่งข้อมูลและเวลาที่วัด" : "System status unavailable · Check each source and observation time."}
           </span>
         </div>
       )}
@@ -2704,9 +2806,8 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             age. First in the rail on every lens so the answer to "is the city
             OK?" is always above the fold. ── */}
         <SituationHeadline
-          reading={stationReading}
+          reading={stationReading} state={gaugeDecision.state}
           source={waterGauges.source}
-          tier={waterGauges.fallbackTier}
           onFocus={locateGauge}
           onOpenCamera={(c) => { highlightCamera(c.id); setSelectedCctv(c); }}
         />
@@ -2731,7 +2832,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             grey caveat ABOVE the headline was the first thing anyone read. */}
         {waterGaugesFeed.data.length > waterGauges.data.length && (
           <p className="flood-meta" role="status">
-            {waterGaugesFeed.data.length - waterGauges.data.length} gauge readings older than 2 h are left out — a missing station is not a safe one.
+            {waterGaugesFeed.data.length - waterGauges.data.length} {locale === "th" ? "สถานีไม่มีข้อมูลที่ใช้ได้ใน 2 ชม. · ไม่ได้ยืนยันว่าปลอดภัย" : "gauges lack usable readings within 2 h. Missing evidence cannot establish safety."}
           </p>
         )}
         {isMobile && (
@@ -2846,7 +2947,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
           <SensorSituationBoard
             waterGauges={waterGauges.data}
             rainfall={waterRain.data}
-            airStations={[...air4thai.data, ...airQuality.data]}
+            airStations={isObservationTier(air4thai.fallbackTier) ? air4thai.data.filter(row => isCurrentObservation(row.observedAt, observationNow)) : []}
             ageMinutes={waterGauges.data.length > 0 ? waterGauges.ageMinutes : air4thai.ageMinutes}
             fallbackTier={
               waterGauges.data.length > 0
@@ -3030,15 +3131,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
         </RailSection>
 
         <RailSection sectionKey="flood-analysis" lens={lens} title="Flood Analysis">
-          <FloodAnalysisPanel
-            rainfall={historicalRainfall.data[0] ?? null}
-            rainfallAge={historicalRainfall.ageMinutes}
-            rainfallFallback={historicalRainfall.fallbackTier}
-            floodProne={nationalFloodProne.data[0] ?? null}
-            unosat={unosatExposure.data[0] ?? null}
-            unosatAge={unosatExposure.ageMinutes}
-            unosatFallback={unosatExposure.fallbackTier}
-          />
+          {briefVisible && <FloodHistory />}
         </RailSection>
 
         <RailSection sectionKey="earth-alpha" lens={lens} title="Earth Observation">
@@ -3147,6 +3240,11 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             Nakhon Si Thammarat map. {mapViewState.kind === "custom" ? mapViewState.label : `Current lens: ${LENSES.find((l) => l.id === lens)?.label ?? lens}`}.
             {enabledLayers.size} layers are currently enabled. {demoStep != null ? "Use flyover controls to pause, choose a stop, explore a water-level what-if, or restore the previous map." : "Change the basemap in map layers."}
           </div>
+          {!mapSupported ? <section className="map-unavailable" role="status">
+            <strong>{locale === "th" ? "อุปกรณ์นี้เปิดแผนที่ WebGL ไม่ได้" : "WebGL map unavailable on this device"}</strong>
+            <a href="/flood-ops">{locale === "th" ? "ดูข้อมูลสถานีและเวลาเฝ้าระวัง" : "Check station readings and times"}</a>
+            <a href="/city-atlas">{locale === "th" ? "แผนที่ผังเมือง" : "Open the Urban Atlas"}</a>
+          </section> : <>
           <DeckGL
             initialViewState={initialViewState}
             onViewStateChange={handleViewStateChange}
@@ -3270,8 +3368,8 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
             {/* Compass and zoom share one edge and flow without offsets. */}
             <MapCompass bearing={observed.bearing} onResetNorth={() => { setDemoPlaying(false); resetNorth(); }} />
             <div className="zoom-controls" aria-label="Map zoom controls">
-              <button onClick={() => zoomBy(0.6)} aria-label="Zoom in" className="zoom-btn">+</button>
-              <button onClick={() => zoomBy(-0.6)} aria-label="Zoom out" className="zoom-btn">−</button>
+              <button onClick={() => zoomBy(oldTown ? 1 : 0.6)} aria-label="Zoom in" className="zoom-btn">+</button>
+              <button onClick={() => zoomBy(oldTown ? -1 : -0.6)} aria-label="Zoom out" className="zoom-btn">−</button>
             </div>
             {showMapWatch && watchedCamera && <button type="button" className="zoom-btn"
               aria-label="Manage active camera watch" title="Manage active camera watch"
@@ -3321,12 +3419,14 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
               ))}
             </div>
           )}
+          {oldTown && demoStep == null && <OldTownTools thai={locale === "th"} scale={townZoom}
+            initialZoom={viewStateRef.current.zoom} onExit={returnToCity} onReset={openTown} />}
           <ChatBox apiBase={API_BASE} />
+          </>}
         </div>
         {isMobile && demoStep == null && mobilePanel === "map" && <SituationHeadline
-          reading={stationReading}
+          reading={stationReading} state={gaugeDecision.state}
           source={waterGauges.source}
-          tier={waterGauges.fallbackTier}
           onFocus={locateGauge}
           onOpenCamera={c => { highlightCamera(c.id); setSelectedCctv(c); }}
           onOpenBrief={openGaugeBrief}
@@ -3464,7 +3564,7 @@ export default function App({ onFlip }: { onFlip?: () => void } = {}) {
       />
       {/* Modals — lazy-loaded chunks, fetched only on first open */}
       <Suspense fallback={null}>
-        {catalogOpen && <SourceCatalog open={catalogOpen} onClose={() => setCatalogOpen(false)} floodSources={floodSources} now={observationNow} />}
+        {catalogOpen && <SourceCatalog health={systemHealth} open={catalogOpen} onClose={() => setCatalogOpen(false)} floodSources={floodSources} decision={gaugeDecision} gaugeSource={waterGaugesFeed.source} now={observationNow} />}
       </Suspense>
       <Suspense fallback={null}>
         {manualOpen && <Manual open={manualOpen} onClose={() => setManualOpen(false)} />}
