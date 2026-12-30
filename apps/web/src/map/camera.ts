@@ -11,7 +11,7 @@ import { NST } from "@nst/shared";
  * still apply.
  */
 export const MAP_MIN_ZOOM = 7;
-export const MAP_MAX_ZOOM = 18;
+export const MAP_MAX_ZOOM = 19;
 
 export const MAP_SCROLL_ZOOM = { speed: 0.008, smooth: true } as const;
 

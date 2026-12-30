@@ -75,6 +75,7 @@
   }
 }
 .flood-map-view, .flood-map-empty {
+  box-sizing: border-box;
   width: 100%;
   height: clamp(390px, 65vh, 720px);
   border: 1px solid #405968;

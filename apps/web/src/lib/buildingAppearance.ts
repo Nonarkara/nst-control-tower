@@ -72,7 +72,7 @@ function roofFrame(ring: Position[]) {
   const along = (p: Position) => (p[0]! - origin[0]!) * mx * dx + (p[1]! - origin[1]!) * my * dy;
   const values = ring.map(across), low = Math.min(...values), high = Math.max(...values);
   const alongValues = ring.map(along), start = Math.min(...alongValues), end = Math.max(...alongValues);
-  return { across, along, low, high, start, end, center: (low + high) / 2, width: high - low };
+  return { across, along, dx, dy, low, high, start, end, center: (low + high) / 2, width: high - low };
 }
 
 function clip(ring: Position[], side: (p: Position) => number): Position[] {
@@ -135,7 +135,14 @@ export function buildingRoofFaces(feature: BuildingFeature): RoofFace[] {
       };
       return len2 > 0 && on(a) && on(b);
     });
+    // Match the walls' northeast key light. Reversing the footprint winding
+    // reverses the local axes but leaves the physical slope facing the same way.
+    const acrossLight = (-2 * frame.dy + 3 * frame.dx) / Math.sqrt(13);
+    const alongLight = (2 * frame.dx + 3 * frame.dy) / Math.sqrt(13);
+    const exposure = [acrossLight, -acrossLight, -alongLight, alongLight];
     planes.forEach((q, planeIndex) => {
+      const brightness = .91 + .13 * exposure[planeIndex]!;
+      const faceColor = roofColor.map(c => Math.min(255, Math.round(c * brightness))) as Rgb;
       let region = outline;
       for (const other of planes) if (other !== q) region = clip(region, p => other(p) - q(p));
       region = clip(region, p => 1 - q(p));
@@ -144,7 +151,7 @@ export function buildingRoofFaces(feature: BuildingFeature): RoofFace[] {
         if (part.length < 3) continue;
         const z = (p: Position) => model.eaves + model.rise * (band.z0 + (band.z1 - band.z0) * (q(p) - band.lo) / (band.hi - band.lo));
         const top = part.map(p => [p[0]!, p[1]!, z(p)]);
-        add([[...top, top[0]!]], planeIndex % 2 ? shade : roofColor, `${basis}; footprint-derived ridge`);
+        add([[...top, top[0]!]], faceColor, `${basis}; footprint-derived ridge`);
         for (let i = 0; i < part.length; i++) {
           const a = part[i]!, b = part[(i + 1) % part.length]!;
           let bottom: number | null = null;

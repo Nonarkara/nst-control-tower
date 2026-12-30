@@ -47,7 +47,7 @@ export function SituationHeadline({ reading: h, source, tier, onFocus, onOpenCam
   if (onOpenBrief) return (
     <section className="map-situation" aria-label="Water map readout" style={statusStyle(h.level)} lang={lang}>
       <p className="map-situation__headline" aria-live="polite" aria-atomic="true">
-        <span className="pc-glyph" aria-hidden="true">{st.glyph} </span>{st[lang]} · {title}{measured && ` · ${trend}`}
+        <span className="pc-glyph" aria-hidden="true">{st.glyph} </span>{h.level !== "unknown" && `${st[lang]} · `}{title}{measured && ` · ${trend}`}
       </p>
       <p className="map-situation__age">{clock}</p>
       <button className="btn" type="button" onClick={onOpenBrief}>

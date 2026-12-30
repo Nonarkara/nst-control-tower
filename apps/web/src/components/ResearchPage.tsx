@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from "react";
 import "../styles/research.css";
+import { BuildingFindings } from "./BuildingFindings";
 import paperHtml from "../../../../paper/paper.html?raw";
 
 export const PAPER = {
@@ -101,6 +102,8 @@ export default function ResearchPage() {
           </section>
 
           <p className="research-prose">These are dated research observations, not the current flood situation. <a href="/mayor-desk">Open the current mayor’s desk →</a></p>
+
+          <BuildingFindings />
 
           <section aria-labelledby="question-title">
             <h2 id="question-title" className="research-h2">The question</h2>

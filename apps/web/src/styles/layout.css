@@ -5207,8 +5207,8 @@ input:focus-visible,
 .map-legend__sub { margin-top: var(--s-2); }
 .map-legend__sub > summary { font-weight: normal; color: var(--ink-2); }
 .map-legend__rows { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: grid; gap: var(--s-1); }
-.map-legend__rows--grid { grid-template-columns: 1fr 1fr; column-gap: var(--s-3); }
-.map-legend__rows li { display: flex; align-items: center; gap: var(--s-2); }
+.map-legend__rows--grid { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s-3); }
+.map-legend__rows li { min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; gap: var(--s-2); }
 .map-legend__mark { flex: 0 0 auto; display: inline-block; width: 14px; height: 10px; position: relative; }
 .map-legend__mark--dot::before { content: ""; position: absolute; inset: 1px 3px; border-radius: 50%; background: currentColor; outline: 1px solid rgb(255 255 255 / 0.8); }
 .map-legend__mark--ring::before { content: ""; position: absolute; inset: 1px 3px; border-radius: 50%; border: 2px solid currentColor; }
