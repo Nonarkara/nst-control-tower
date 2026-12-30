@@ -1,3 +1,4 @@
+import { isRoadSurvey } from "./floodSmokeHelpers";
 import { test, expect, type Page } from "./fixtures";
 import { mkdirSync } from "node:fs";
 
@@ -43,7 +44,7 @@ test("renders the real terrain bundle and keeps station observation age separate
 for (const [width, height] of [[390, 844], [1024, 768], [1440, 900]] as const) {
   test(`scenario stays within viewport and updates survey arithmetic locally at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await page.unroute("**/geo/nst/hii/road-levels.geojson");
+    await page.unroute(isRoadSurvey);
     await page.goto("/flood-ops");
     await page.getByRole("link", { name: "แผนที่ภูมิประเทศและน้ำท่วม" }).click();
     await page.getByRole("button", { name: "English" }).click();

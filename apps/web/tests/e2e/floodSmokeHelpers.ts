@@ -60,9 +60,12 @@ export async function selectLens(page: Page, label: string) {
   await expect(page.locator(".sidebar-section__hdr").first()).toBeVisible({ timeout: 15_000 });
 }
 
+// Reuse the same predicate for page.unroute in full-survey checks.
+export const isRoadSurvey = (url: URL) => url.pathname === "/geo/nst/hii/road-levels.geojson";
+
 /** Serve the tiny HII fixtures so FLOOD COMMAND / PABUK never pulls the 2.1 MB survey. */
 export async function stubHiiSurvey(page: Page) {
-  await page.route(url => url.pathname === "/geo/nst/hii/road-levels.geojson", async (route) => {
+  await page.route(isRoadSurvey, async (route) => {
     await route.fulfill({ path: "tests/e2e/fixtures/road-levels.mini.geojson", contentType: "application/geo+json" });
   });
   await page.route(url => url.pathname === "/geo/nst/hii/flood-marks.geojson", async (route) => {
